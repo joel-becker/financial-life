@@ -144,6 +144,10 @@ class PersonalFinanceModel:
             returns_multipliers = self.agi_model.get_returns_multipliers()
             nominal_returns = nominal_returns * returns_multipliers[:, :, np.newaxis]
 
+        # An investment cannot lose more than its value (reachable with a
+        # large AGI multiplier or high volatility)
+        nominal_returns = np.maximum(nominal_returns, -1)
+
         return np.sum(nominal_returns * self.portfolio_weights, axis=2)
 
     def generate_ar_inflation(self):
@@ -211,6 +215,8 @@ class PersonalFinanceModel:
         total_real_income = self.calculate_total_income(t, current_age)
         self.real_pre_tax_income[:, t] = total_real_income
 
+        self.apply_market_returns(t, real_market_returns)
+
         # Handle retirement contributions or withdrawals
         if not is_retired:
             self.calculate_retirement_contribution(t, total_real_income, current_age)
@@ -224,29 +230,44 @@ class PersonalFinanceModel:
                 t, current_age, total_real_income, prev_consumption
             )
 
-        # Calculate charitable donations
-        self.charitable_donations[:, t] = self.calculate_charitable_donations(
-            t, total_real_income
-        )
-
-        # Mark-to-market capital gains for this year, computed before the
-        # tax calculation so they are taxed in the year they occur
-        self.capital_gains[:, t] = self.market[:, t] * real_market_returns[:, t]
+        if self.charitable_giving_rate > 0:
+            self.charitable_donations[:, t] = self.calculate_affordable_donations(
+                t, total_real_income
+            )
 
         # Calculate real after-tax income
         real_after_tax_income = self.calculate_after_tax_income(t, total_real_income)
-        self.real_after_tax_income[:, t] = real_after_tax_income
 
         # Calculate consumption based on real after-tax income and total wealth
-        self.consumption[:, t] = self.calculate_consumption_amount(
+        desired_consumption = self.calculate_desired_consumption(
             t, real_after_tax_income, is_retired, years_left
         )
+        # Workers can reach their retirement account once withdrawals are
+        # penalty-free; before that, spending is limited to cash and investments
+        if is_retired or current_age >= self.retirement_accounts.penalty_free_age:
+            real_after_tax_income = self.withdraw_to_cover_shortfall(
+                t, total_real_income, desired_consumption
+            )
+
+        # Nobody can spend money they don't have
+        self.consumption[:, t] = np.minimum(
+            desired_consumption,
+            real_after_tax_income + self.cash[:, t] + self.market[:, t],
+        )
+        self.real_after_tax_income[:, t] = real_after_tax_income
 
         # Calculate savings
         self.savings[:, t] = real_after_tax_income - self.consumption[:, t]
 
         # Update wealth
-        self.update_wealth(t, real_market_returns, is_retired)
+        self.update_wealth(t)
+
+    def apply_market_returns(self, t, real_market_returns):
+        # Gains are marked to market and recorded before the tax
+        # calculation, so they are taxed in the year they occur
+        self.capital_gains[:, t] = self.market[:, t] * real_market_returns[:, t]
+        self.market[:, t] += self.capital_gains[:, t]
+        self.retirement_account[:, t] *= 1 + real_market_returns[:, t]
 
     def calculate_total_wealth(self, t, current_age):
         financial_wealth = self.cash[:, t] + self.market[:, t]
@@ -461,7 +482,25 @@ class PersonalFinanceModel:
         # Return the annual benefit in real terms
         return np.where(current_age >= claim_age, pia * 12, 0)
 
-    def calculate_consumption_amount(
+    def withdraw_to_cover_shortfall(self, t, total_real_income, desired_consumption):
+        """Once cash and investments run out, pay for spending from the
+        retirement account. Withdrawals are taxed, so each round leaves a
+        smaller gap (the tax on the round before) until it is negligible."""
+        liquid_wealth = self.cash[:, t] + self.market[:, t]
+        # $1, or more for sums so large that rounding error exceeds $1
+        negligible_gap = np.maximum(1, 1e-9 * desired_consumption)
+        while True:
+            after_tax_income = self.calculate_after_tax_income(t, total_real_income)
+            shortfall = desired_consumption - liquid_wealth - after_tax_income
+            left_in_account = (
+                self.retirement_account[:, t] - self.retirement_withdrawals[:, t]
+            )
+            extra_withdrawal = np.clip(shortfall, 0, left_in_account)
+            if np.all(extra_withdrawal < negligible_gap):
+                return after_tax_income
+            self.retirement_withdrawals[:, t] += extra_withdrawal
+
+    def calculate_desired_consumption(
         self, t, total_real_income, is_retired, years_left
     ):
         wealth_consumption_rate = np.where(
@@ -490,36 +529,16 @@ class PersonalFinanceModel:
 
         # The model runs in real terms, so the floor applies at full value
         # every year — no further deflation
-        min_consumption = self.minimum_consumption
+        return np.maximum(base_consumption, self.minimum_consumption)
 
-        # Calculate currently available resources
-        current_financial_wealth = (
-            self.cash[:, t] + self.market[:, t] + self.retirement_account[:, t]
-        )
-        currently_available_resources = total_real_income + current_financial_wealth
-
-        # Ensure max_consumption doesn't exceed currently available resources
-        max_consumption = np.minimum(
-            self.maximum_consumption_fraction * currently_available_resources,
-            currently_available_resources,
-        )
-
-        return np.clip(base_consumption, min_consumption, max_consumption)
-
-    def update_wealth(self, t, real_market_returns, is_retired):
+    def update_wealth(self, t):
         # Calculate total savings
         total_savings = self.savings[:, t]
 
         # Update retirement account
-        self.retirement_account[:, t] *= 1 + real_market_returns[:, t]
-        if not is_retired:
-            self.retirement_account[:, t] += self.retirement_contributions[:, t]
-        else:
-            self.retirement_account[:, t] -= self.retirement_withdrawals[:, t]
-
-        # Update market value (capital gains were already recorded in
-        # simulate_year, before the tax calculation)
-        self.market[:, t] *= 1 + real_market_returns[:, t]
+        self.retirement_account[:, t] += (
+            self.retirement_contributions[:, t] - self.retirement_withdrawals[:, t]
+        )
 
         # Determine cash savings (up to max_cash_threshold)
         cash_savings = np.minimum(
@@ -538,7 +557,8 @@ class PersonalFinanceModel:
         # Adjust cash and market
         self.adjust_cash_and_market(t)
 
-        # Ensure no negative values
+        # Removes rounding error only: consumption, withdrawals and
+        # donations are already limited to the money available
         self.cash[:, t] = np.maximum(self.cash[:, t], 0)
         self.market[:, t] = np.maximum(self.market[:, t], 0)
         self.retirement_account[:, t] = np.maximum(self.retirement_account[:, t], 0)
@@ -645,6 +665,19 @@ class PersonalFinanceModel:
     def calculate_charitable_donations(self, t, total_real_income):
         donations = total_real_income * self.charitable_giving_rate
         return np.minimum(donations, self.charitable_giving_cap)
+
+    def calculate_affordable_donations(self, t, total_real_income):
+        # Giving comes out of what is left after tax, contributions and
+        # minimum consumption. This year's donations are still zero here, so
+        # the tax ignores the deduction and slightly understates what is left
+        planned_donations = self.calculate_charitable_donations(t, total_real_income)
+        money_left = (
+            self.calculate_after_tax_income(t, total_real_income)
+            + self.cash[:, t]
+            + self.market[:, t]
+            - self.minimum_consumption
+        )
+        return np.clip(money_left, 0, planned_donations)
 
     def get_results(self):
         return {

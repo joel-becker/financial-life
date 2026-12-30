@@ -14,7 +14,7 @@ def test_minimum_consumption_is_constant_in_real_terms():
     model.cash[:, 2] = 100000
     model.market[:, 2] = 0
     model.retirement_account[:, 2] = 0
-    consumption = model.calculate_consumption_amount(
+    consumption = model.calculate_desired_consumption(
         2, np.array([1000.0]), is_retired=np.array([False]), years_left=30
     )
     assert consumption[0] == pytest.approx(25000.0)

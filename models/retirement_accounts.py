@@ -19,6 +19,8 @@ class RetirementAccounts:
     def _initialize_uk_parameters(self):
         # UK 2025/26; the lifetime allowance was abolished in 2024
         self.pension_annual_allowance = 60000
+        # Normal minimum pension age from April 2028 (55 until then)
+        self.penalty_free_age = 57
 
     def _initialize_us_parameters(self):
         # US 2026 limits; RMD age 73 per SECURE 2.0
@@ -30,6 +32,8 @@ class RetirementAccounts:
         self.catchup_401k = 8000
         self.catchup_ira = 1100
         self.rmd_age = 73
+        # First whole age past 59.5, when the 10% early-withdrawal tax ends
+        self.penalty_free_age = 60
 
     def calculate_contribution(self, income, age, contribution_rate):
         if self.region == "UK":
