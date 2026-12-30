@@ -96,7 +96,7 @@ def test_gains_not_taxed_at_federal_ordinary_rates():
 
 def test_ltcg_brackets_stack_on_ordinary_income():
     tax = TaxSystem("Texas")
-    # With zero ordinary income, gains below the 40400 threshold pay 0%
+    # With zero ordinary income, gains below the 49450 threshold pay 0%
     low = tax.calculate_tax(np.array([0.0]), np.array([30000.0]))
     assert low[0] == pytest.approx(0.0, abs=0.01)
     # With 100k ordinary income the same gains start above the threshold
@@ -216,8 +216,20 @@ def test_uk_cgt_band_uses_taxable_income():
     assert result[0] == pytest.approx(37700.0 * 0.18 + 19300.0 * 0.24, abs=0.01)
 
 
-# State income tax, checked against the base-tax figures printed in each
-# state's published 2026 rate schedule (single filer)
+# Income tax, checked against the base-tax figures printed in the published
+# 2026 rate schedules (single filer)
+
+@pytest.mark.parametrize(
+    "taxable_income, published_tax",
+    [(50400, 5800), (105700, 17966), (201775, 41024), (256225, 58448), (640600, 192979.25)],
+)
+def test_federal_brackets_match_published_schedule(taxable_income, published_tax):
+    tax = TaxSystem("Texas")
+    result = tax._calculate_bracketed_tax(
+        np.array([float(taxable_income)]), tax.federal_brackets
+    )
+    assert result[0] == pytest.approx(published_tax, abs=0.01)
+
 
 @pytest.mark.parametrize(
     "region, taxable_income, published_tax",

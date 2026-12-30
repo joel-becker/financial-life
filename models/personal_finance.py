@@ -520,7 +520,7 @@ class PersonalFinanceModel:
                 self.retirement_account[:, t] - self.retirement_withdrawals[:, t]
             )
             extra_withdrawal = np.clip(shortfall, 0, left_in_account)
-            if np.all(extra_withdrawal < negligible_gap):
+            if not np.any(extra_withdrawal >= negligible_gap):
                 return after_tax_income
             self.retirement_withdrawals[:, t] += extra_withdrawal
 
