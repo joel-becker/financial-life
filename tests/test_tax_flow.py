@@ -166,3 +166,26 @@ def test_state_does_not_tax_social_security():
     model.pension_income[:, 0] = 30000.0
     model.calculate_after_tax_income(0, np.array([30000.0]))
     assert model.tax_paid[0, 0] == pytest.approx((0.85 * 30000 - 16100) * 0.10)
+
+
+# Planning estimate of lifetime tax
+
+def test_future_tax_estimate_equals_the_tax_on_a_level_lifetime():
+    # A retiree with equal income every year: the estimate must be exactly
+    # what they will pay. It used to tax the retirement account separately
+    # from everything else, with a second standard deduction
+    years = 20
+    model = PersonalFinanceModel(
+        make_params(years=years, years_until_death=years, years_until_retirement=0,
+                    current_age=70, retirement_income=30000,
+                    retirement_account_start=50000 * years)
+    )
+    model.pension_income[:] = 25000.0
+    model.initialize_simulation()
+    model.calculate_total_wealth(0)
+    gross_wealth = 20000 + 50000 + years * (50000 + 30000 + 25000)
+    estimated_annual_tax = (gross_wealth - model.total_wealth[0, 0]) / years
+
+    model.retirement_withdrawals[:, 0] = 50000.0
+    model.calculate_after_tax_income(0, np.array([30000.0 + 25000.0]))
+    assert estimated_annual_tax == pytest.approx(model.tax_paid[0, 0])

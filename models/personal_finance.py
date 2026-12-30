@@ -227,7 +227,7 @@ class PersonalFinanceModel:
         years_left = self.years_until_death - t
 
         # Calculate total wealth including future pension benefits
-        self.calculate_total_wealth(t, current_age)
+        self.calculate_total_wealth(t)
 
         # Calculate income and pension
         total_real_income = self.calculate_total_income(t, current_age)
@@ -287,80 +287,65 @@ class PersonalFinanceModel:
         self.market[:, t] += self.capital_gains[:, t]
         self.retirement_account[:, t] *= 1 + real_market_returns[:, t]
 
-    def calculate_total_wealth(self, t, current_age):
-        financial_wealth = self.cash[:, t] + self.market[:, t]
-        retirement_wealth = self.retirement_account[:, t]
-        future_income = self.calculate_future_income(t)
-        # Everything received after retirement that isn't wages
-        future_pension = self.calculate_future_pension(
-            t
-        ) + self.calculate_future_retirement_income(t)
-
-        # Estimate tax on retirement account
-        retirement_tax = self.estimate_retirement_account_tax(
-            retirement_wealth, current_age
-        )
-
-        # Estimate tax on future income and pension
-        future_income_tax = self.estimate_future_income_tax(
-            future_income, future_pension, current_age
+    def calculate_total_wealth(self, t):
+        future_wages = self.calculate_future_income(t)
+        future_pension = self.calculate_future_pension(t)
+        future_income = (
+            future_wages + future_pension + self.calculate_future_retirement_income(t)
         )
 
         # No haircut for embedded capital gains: the model taxes gains
         # mark-to-market every year, so there are no deferred gains left
         self.total_wealth[:, t] = (
-            financial_wealth
-            + retirement_wealth
+            self.cash[:, t]
+            + self.market[:, t]
+            + self.retirement_account[:, t]
             + future_income
-            + future_pension
-            - retirement_tax
-            - future_income_tax
+            - self.estimate_future_tax(t, future_income, future_pension, future_wages)
         )
 
-    def estimate_retirement_account_tax(self, retirement_wealth, current_age):
+    def estimate_future_tax(self, t, future_income, future_pension, future_wages):
+        """Tax still to pay if everything to come, including the retirement
+        account, arrived in equal amounts over the years left. It is taxed
+        together: taxing each source alone would give each its own standard
+        deduction and low brackets."""
+        years_left = max(1, self.years_until_death - t)
+        annual_tax = self.calculate_income_tax(
+            self.calculate_taxable_income(
+                future_income / years_left,
+                future_pension / years_left,
+                withdrawals=self.retirement_account[:, t] / years_left,
+            ),
+            future_pension / years_left,
+            future_wages / years_left,
+        )
+        return annual_tax * years_left
+
+    def calculate_taxable_income(self, income, pension, withdrawals, contributions=0):
+        """income is everything received, pension included, before
+        contributions to and withdrawals from the retirement account."""
         if self.tax_region == "UK":
-            # In UK, 25% of pension is tax-free
-            taxable_amount = retirement_wealth * 0.75
-        else:  # US
-            taxable_amount = retirement_wealth
+            # 25% of UK pension withdrawals are tax-free (UFPLS), and the
+            # State Pension is fully taxable
+            return income - contributions + 0.75 * withdrawals
+        # At most 85% of US Social Security benefits are taxable; the
+        # provisional-income phase-in is not modeled, so this applies the
+        # upper bound
+        return income - contributions + withdrawals - 0.15 * pension
 
-        # Estimate annual withdrawal over remaining lifespan
-        years_left = max(1, self.years_until_death - (current_age - self.current_age))
-        annual_withdrawal = taxable_amount / years_left
-
-        # Withdrawals are ordinary income but not wages (no payroll tax)
-        annual_tax = self.tax_system.calculate_tax(annual_withdrawal, 0, wage_income=0)
-
-        return annual_tax * years_left
-
-    def estimate_future_contributions(self, t, current_age):
-        years_until_retirement = max(
-            0, self.years_until_retirement - (current_age - self.current_age)
+    def calculate_income_tax(
+        self, taxable_income, pension, wages, capital_gains=0, donations=0
+    ):
+        return self.tax_system.calculate_tax(
+            taxable_income,
+            capital_gains,
+            donations,
+            # Payroll taxes apply to labor income only, not pension income or
+            # retirement withdrawals
+            wage_income=wages,
+            # Social Security is taxed by the federal government only
+            state_exempt_income=0 if self.tax_region == "UK" else 0.85 * pension,
         )
-        future_income = np.sum(self.income[:, t : t + years_until_retirement], axis=1)
-        return future_income * self.retirement_contribution_rate
-
-    def estimate_future_income_tax(self, future_income, future_pension, current_age):
-        years_left = max(1, self.years_until_death - (current_age - self.current_age))
-        annual_income = (future_income + future_pension) / years_left
-
-        # Estimate future contributions
-        years_until_retirement = max(
-            0, self.years_until_retirement - (current_age - self.current_age)
-        )
-        annual_contribution = (
-            (future_income / years_left)
-            * self.retirement_contribution_rate
-            * (years_until_retirement / years_left)
-        )
-
-        # Payroll tax applies to the wage portion only, not the pension
-        annual_wages = future_income / years_left
-        annual_tax = self.tax_system.calculate_tax(
-            (annual_income - annual_contribution), 0, wage_income=annual_wages
-        )
-
-        return annual_tax * years_left
 
     def apply_income_floor(self):
         # min_income is a reservation wage: it floors labor income during
@@ -621,45 +606,24 @@ class PersonalFinanceModel:
         return contribution
 
     def calculate_after_tax_income(self, t, total_real_income):
-        real_capital_gains = self.capital_gains[:, t]
-        real_donations = self.charitable_donations[:, t]
         real_contributions = self.retirement_contributions[:, t]
         real_withdrawals = self.retirement_withdrawals[:, t]
+        real_donations = self.charitable_donations[:, t]
 
-        # Pre-tax contributions reduce taxable income; withdrawals from
-        # pre-tax retirement accounts are taxed as income. Donations are
-        # NOT subtracted here — TaxSystem applies the deduction (with the
-        # AGI cap) itself.
-        if self.tax_region == "UK":
-            # 25% of UK pension withdrawals are tax-free (UFPLS),
-            # matching the assumption estimate_retirement_account_tax
-            # already makes on the wealth side
-            taxable_withdrawals = 0.75 * real_withdrawals
-        else:
-            taxable_withdrawals = real_withdrawals
-        real_taxable_income = (
-            total_real_income - real_contributions + taxable_withdrawals
+        # Donations are NOT subtracted here — TaxSystem applies the
+        # deduction (with the AGI cap) itself
+        self.real_taxable_income[:, t] = self.calculate_taxable_income(
+            total_real_income,
+            self.pension_income[:, t],
+            real_withdrawals,
+            real_contributions,
         )
-        # At most 85% of US Social Security benefits are taxable; the
-        # provisional-income phase-in is not modeled, so this applies the
-        # upper bound, and only for federal tax. UK State Pension is fully
-        # taxable.
-        state_exempt_income = 0
-        if self.tax_region != "UK":
-            real_taxable_income = (
-                real_taxable_income - 0.15 * self.pension_income[:, t]
-            )
-            state_exempt_income = 0.85 * self.pension_income[:, t]
-        self.real_taxable_income[:, t] = real_taxable_income
-
-        # Payroll taxes apply to labor income only, not pension income or
-        # retirement withdrawals
-        self.tax_paid[:, t] = self.tax_system.calculate_tax(
-            real_taxable_income,
-            real_capital_gains,
+        self.tax_paid[:, t] = self.calculate_income_tax(
+            self.real_taxable_income[:, t],
+            self.pension_income[:, t],
+            self.income[:, t],
+            self.capital_gains[:, t],
             real_donations,
-            wage_income=self.income[:, t],
-            state_exempt_income=state_exempt_income,
         )
 
         # Spendable income: withdrawn dollars are available to spend;

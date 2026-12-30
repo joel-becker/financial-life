@@ -120,5 +120,5 @@ def test_future_retirement_income_counts_as_wealth():
     model.initialize_simulation()
     assert model.calculate_future_retirement_income(0)[0] == 5 * 40000
     assert model.calculate_future_retirement_income(8)[0] == 2 * 40000
-    model.calculate_total_wealth(8, 38)
+    model.calculate_total_wealth(8)
     assert 60000 < model.total_wealth[0, 8] < 80000
