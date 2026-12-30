@@ -4,7 +4,6 @@ import squigglepy as sq
 import streamlit as st
 
 from config import parameters
-from config.parameters import input_params
 from models.analysis import (
     MAX_CONSUMPTION_FRACTION,
     MAX_RETIREMENT_CONTRIBUTION_RATE,
@@ -61,6 +60,10 @@ with st.expander("How does the model work?"):
     )
 
 st.markdown("### Parameters")
+
+# Problems with the inputs, shown together above the results: most inputs sit
+# in collapsed panels, where a message would go unseen
+input_errors = []
 
 st.markdown("#### Background Information")
 
@@ -129,9 +132,6 @@ with st.expander("Income Options"):
             help="The reservation income, a lower bound that you don't expect to dip below.",
         )
 
-# Default to Linear Growth with 3% growth rate
-default_income_path = LinearGrowthIncomePath(base_income, 0.03, 5000)
-
 with st.expander("Advanced Income Path Options"):
     income_path_type = st.selectbox(
         "Select income path type",
@@ -140,12 +140,18 @@ with st.expander("Advanced Income Path Options"):
     )
 
     if income_path_type == "Autoregressive":
-        ar_coefficients = st.text_input(
+        ar_coefficients_text = st.text_input(
             "AR coefficients (comma-separated)",
             "0.5,0.3",
             help="Autoregressive coefficients for income model.",
         )
-        ar_coefficients = [float(x) for x in ar_coefficients.split(",")]
+        try:
+            ar_coefficients = [float(x) for x in ar_coefficients_text.split(",")]
+        except ValueError:
+            ar_coefficients = []
+            input_errors.append(
+                "AR coefficients must be numbers separated by commas, such as 0.5,0.3."
+            )
         income_sd = st.slider(
             "Income standard deviation",
             0,
@@ -264,9 +270,6 @@ with st.expander("Spending Options"):
             help="Maximum consumption as a fraction of your annualized wealth.",
         )
 
-# Use the selected income path or the default
-income_path = income_path if "income_path" in locals() else default_income_path
-
 st.markdown("#### Investment and Savings")
 
 with st.expander("Initial Assets"):
@@ -310,7 +313,7 @@ with st.expander("Portfolio Construction"):
             bond_weight = st.slider(
                 "Bond allocation",
                 0.0,
-                1.0 - stock_weight,
+                1.0,
                 0.15,
                 help="Proportion of your portfolio allocated to bonds.",
             )
@@ -318,7 +321,7 @@ with st.expander("Portfolio Construction"):
             real_estate_weight = st.slider(
                 "Real estate allocation",
                 0.0,
-                1.0 - stock_weight - bond_weight,
+                1.0,
                 0.15,
                 help="Proportion of your portfolio allocated to real estate.",
             )
@@ -393,6 +396,25 @@ with st.expander("Portfolio Construction"):
         asset_returns = np.array(asset_returns)
         asset_volatilities = np.array(asset_volatilities)
 
+        # Rounding can put the smallest eigenvalue of a valid matrix just below 0
+        if np.linalg.eigvalsh(asset_correlations).min() < -1e-8:
+            input_errors.append(
+                "These asset correlations can't all be true at once. For example, "
+                "three assets can't each move opposite to the other two."
+            )
+
+total_weight = portfolio_weights.sum()
+if total_weight == 0:
+    input_errors.append("At least one asset needs a portfolio weight above zero.")
+elif not np.isclose(total_weight, 1):
+    portfolio_weights = portfolio_weights / total_weight
+    scaled_mix = ", ".join(
+        f"{name} {weight:.1%}" for name, weight in zip(asset_names, portfolio_weights)
+    )
+    st.warning(
+        f"Your portfolio weights add up to {total_weight:.1%}, so they have been scaled to 100%: {scaled_mix}."
+    )
+
 with st.expander("Cash Management"):
     max_cash_threshold = st.slider(
         "Maximum cash on hand",
@@ -408,6 +430,8 @@ with st.expander("Cash Management"):
         3_000,
         help="Minimum amount of cash you want to hold at any given time.",
     )
+    if min_cash_threshold > max_cash_threshold:
+        input_errors.append("Minimum cash on hand can't be more than maximum cash on hand.")
 
 st.markdown("#### Retirement")
 
@@ -544,6 +568,12 @@ with st.expander("AGI Impact Parameters"):
                 help="Factor by which investment returns change after AGI (e.g., 2.0 means returns double)",
             )
 
+        agi_probabilities = [prob_2_years, prob_5_years, prob_10_years, prob_20_years]
+        if agi_probabilities != sorted(agi_probabilities):
+            input_errors.append(
+                "AGI probabilities are cumulative, so they can't fall from one horizon to the next."
+            )
+
         agi_params = {
             "cdf_points": {
                 2: prob_2_years,
@@ -557,9 +587,12 @@ with st.expander("AGI Impact Parameters"):
     else:
         agi_params = None
 
-# Validate ages before building the simulation
 if age_at_death < current_age:
-    st.error("Expected age at death must be at least your current age.")
+    input_errors.append("Expected age at death must be at least your current age.")
+
+if input_errors:
+    for message in input_errors:
+        st.error(message)
     st.stop()
 
 # Construct the input parameters dictionary
