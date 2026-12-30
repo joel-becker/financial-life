@@ -115,10 +115,6 @@ class PersonalFinanceModel:
             "charitable_giving_cap", float("inf")
         )
 
-        self.real_after_tax_income = np.zeros((self.m, self.years))
-        self.real_pre_tax_income = np.zeros((self.m, self.years))
-        self.real_taxable_income = np.zeros((self.m, self.years))
-
     def initialize_arrays(self):
         self.income = np.zeros((self.m, self.years))
         self.annual_earnings_before_simulation = np.zeros(self.m)
@@ -141,11 +137,8 @@ class PersonalFinanceModel:
         self.real_after_tax_income = np.zeros((self.m, self.years))
         self.real_pre_tax_income = np.zeros((self.m, self.years))
         self.real_taxable_income = np.zeros((self.m, self.years))
-        self.cash_savings = np.zeros((self.m, self.years))
-        self.market_savings = np.zeros((self.m, self.years))
 
     def generate_market_returns(self):
-        num_assets = len(self.portfolio_weights)
         cov_matrix = (
             np.outer(self.asset_volatilities, self.asset_volatilities)
             * self.asset_correlations
@@ -421,16 +414,7 @@ class PersonalFinanceModel:
     def calculate_pension_income(self, t, current_age):
         if self.tax_region == "UK":
             return self.calculate_uk_pension(t, current_age)
-        elif self.tax_region in [
-            "California",
-            "Massachusetts",
-            "New York",
-            "DC",
-            "Texas",
-        ]:
-            return self.calculate_us_social_security(t, current_age)
-        else:
-            return np.zeros(self.m)
+        return self.calculate_us_social_security(t, current_age)
 
     def calculate_uk_pension(self, t, current_age):
         # State Pension cannot be claimed before State Pension age, and
@@ -575,36 +559,25 @@ class PersonalFinanceModel:
         )
 
     def update_wealth(self, t):
-        # Calculate total savings
-        total_savings = self.savings[:, t]
-
-        # Update retirement account
         self.retirement_account[:, t] += (
             self.retirement_contributions[:, t] - self.retirement_withdrawals[:, t]
         )
 
-        # Determine cash savings (up to max_cash_threshold)
-        cash_savings = np.minimum(
-            total_savings, self.max_cash_threshold - self.cash[:, t]
-        )
-        self.cash_savings[:, t] = cash_savings
-
-        # Remaining savings go to market
-        market_savings = total_savings - cash_savings
-        self.market_savings[:, t] = market_savings
-
-        # Update cash and market
-        self.cash[:, t] += cash_savings
-        self.market[:, t] += market_savings
-
-        # Adjust cash and market
-        self.adjust_cash_and_market(t)
+        # Savings top up cash to its maximum and the rest is invested;
+        # overspending runs cash down to its minimum before selling investments
+        cash_after_savings = self.cash[:, t] + self.savings[:, t]
+        liquid_wealth = cash_after_savings + self.market[:, t]
 
         # Removes rounding error only: consumption, withdrawals and
         # donations are already limited to the money available
-        self.cash[:, t] = np.maximum(self.cash[:, t], 0)
-        self.market[:, t] = np.maximum(self.market[:, t], 0)
+        liquid_wealth = np.maximum(liquid_wealth, 0)
         self.retirement_account[:, t] = np.maximum(self.retirement_account[:, t], 0)
+
+        self.cash[:, t] = np.minimum(
+            np.clip(cash_after_savings, self.min_cash_threshold, self.max_cash_threshold),
+            liquid_wealth,
+        )
+        self.market[:, t] = liquid_wealth - self.cash[:, t]
 
         # Update financial wealth
         self.financial_wealth[:, t] = (
@@ -657,21 +630,6 @@ class PersonalFinanceModel:
             - real_contributions
             - real_donations
         )
-
-    def adjust_cash_and_market(self, t):
-        total_liquid = self.cash[:, t] + self.market[:, t]
-
-        # Ensure minimum cash balance
-        self.cash[:, t] = np.maximum(self.cash[:, t], self.min_cash_threshold)
-
-        # If cash exceeds maximum, move excess to market
-        excess_cash = np.maximum(self.cash[:, t] - self.max_cash_threshold, 0)
-        self.cash[:, t] -= excess_cash
-        self.market[:, t] += excess_cash
-
-        # Ensure cash doesn't exceed total liquid assets
-        self.cash[:, t] = np.minimum(self.cash[:, t], total_liquid)
-        self.market[:, t] = total_liquid - self.cash[:, t]
 
     def calculate_future_income(self, t):
         return np.sum(self.income[:, t:], axis=1)

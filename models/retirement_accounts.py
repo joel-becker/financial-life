@@ -37,13 +37,9 @@ class RetirementAccounts:
     def _initialize_us_parameters(self):
         # US 2026 limits
         self.traditional_401k_limit = 24500
-        self.roth_401k_limit = 24500
-        self.traditional_ira_limit = 7500
-        self.roth_ira_limit = 7500
         self.catchup_contribution_age = 50
         self.catchup_401k = 8000
         self.catchup_401k_ages_60_to_63 = 11250
-        self.catchup_ira = 1100
         # First whole age past 59.5, when the 10% early-withdrawal tax ends
         self.penalty_free_age = 60
 
