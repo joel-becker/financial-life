@@ -13,6 +13,12 @@ from models.tax_system import TaxSystem
 from utils.helpers import sample_or_broadcast
 
 
+# Working life before the simulation starts, used for pension entitlement
+CAREER_START_AGE = 22
+# US: 40 credits; UK: 10 qualifying years
+MINIMUM_YEARS_FOR_PENSION = 10
+
+
 class PersonalFinanceModel:
     def __init__(self, input_params):
         # squigglepy samples distributions from its own generator. Seeding it
@@ -23,12 +29,13 @@ class PersonalFinanceModel:
         self.m = input_params["m"]
         self.years = input_params["years"]
         self.r = input_params["r"]
-        # A retirement age at or below the current age means already
-        # retired; negative values would silently corrupt array slices
-        self.years_until_retirement = max(input_params["years_until_retirement"], 0)
         self.years_until_death = input_params["years_until_death"]
         self.claim_age = input_params.get("claim_age", 67)
         self.current_age = input_params.get("current_age", 30)
+        self.retirement_age = self.current_age + input_params["years_until_retirement"]
+        # A retirement age at or below the current age means already
+        # retired; negative values would silently corrupt array slices
+        self.years_until_retirement = max(input_params["years_until_retirement"], 0)
         self.retirement_income = sample_or_broadcast(
             input_params["retirement_income"], self.m
         )
@@ -108,6 +115,7 @@ class PersonalFinanceModel:
 
     def initialize_arrays(self):
         self.income = np.zeros((self.m, self.years))
+        self.annual_earnings_before_simulation = np.zeros(self.m)
         self.inflation = np.zeros((self.m, self.years))
         self.cash = np.zeros((self.m, self.years))
         self.market = np.zeros((self.m, self.years))
@@ -157,6 +165,10 @@ class PersonalFinanceModel:
 
     def generate_income(self):
         income = self.income_path.generate(self.years, self.m)
+
+        # Past earnings aren't an input. Assume today's income throughout, as
+        # Social Security scales past wages up to today's wage level
+        self.annual_earnings_before_simulation = np.maximum(income[:, 0], 0)
 
         # Apply AGI effects to income if model exists
         if self.agi_model:
@@ -417,13 +429,16 @@ class PersonalFinanceModel:
 
     def calculate_uk_pension(self, t, current_age):
         # State Pension cannot be claimed before State Pension age, and
-        # qualifying years come from working years (career assumed to
-        # start at age 22), capped at the 35 needed for a full pension
+        # qualifying years come from working years, capped at the 35 needed
+        # for a full pension
         claim_age = max(self.claim_age, self.tax_system.uk_state_pension_age)
-        retirement_age = self.current_age + self.years_until_retirement
         qualifying_years = np.clip(
-            retirement_age - 22, 0, self.tax_system.uk_qualifying_years
+            self.retirement_age - CAREER_START_AGE,
+            0,
+            self.tax_system.uk_qualifying_years,
         )
+        if qualifying_years < MINIMUM_YEARS_FOR_PENSION:
+            return np.zeros(self.m)
         pension_amount = np.where(
             current_age >= claim_age,
             (qualifying_years / self.tax_system.uk_qualifying_years)
@@ -443,9 +458,16 @@ class PersonalFinanceModel:
         # Calculate AIME (Average Indexed Monthly Earnings): the top 35
         # earning years divided by 35 years of months — shorter careers
         # average in zeros, per SSA rules
+        years_worked_already = max(
+            min(self.current_age, self.retirement_age) - CAREER_START_AGE, 0
+        )
+        past_earnings = np.tile(
+            self.annual_earnings_before_simulation[:, np.newaxis],
+            (1, years_worked_already),
+        )
+        future_earnings = self.income[:, : self.years_until_retirement]
         indexed_earnings = np.minimum(
-            self.income[:, : self.years_until_retirement],
-            self.tax_system.ss_wage_base,
+            np.hstack([past_earnings, future_earnings]), self.tax_system.ss_wage_base
         )
         top_35 = np.sort(indexed_earnings, axis=1)[:, -35:]
         aime = np.sum(top_35, axis=1) / (35 * 12)
@@ -475,6 +497,11 @@ class PersonalFinanceModel:
             age_adjustment = 1 + 0.00666667 * months_delayed
 
         pia *= age_adjustment
+
+        has_enough_credits = (
+            np.count_nonzero(top_35, axis=1) >= MINIMUM_YEARS_FOR_PENSION
+        )
+        pia = np.where(has_enough_credits, pia, 0)
 
         # Apply the maximum monthly benefit, interpolating between the
         # published caps at 62/67/70 so the cap grows with claiming age

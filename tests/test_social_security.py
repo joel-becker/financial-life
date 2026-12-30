@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from models.income_paths import ConstantRealIncomePath
 from models.personal_finance import PersonalFinanceModel
 from tests.test_tax_flow import make_params
 
@@ -141,3 +142,51 @@ def test_uk_pension_never_negative():
     benefit = model.calculate_uk_pension(0, np.array([70]))[0]
     assert benefit >= 0.0
     assert benefit == pytest.approx(model.tax_system.uk_full_pension)
+
+
+# Working life before the simulation starts
+
+def simulate_pension(current_age, retirement_age, **overrides):
+    params = make_params(
+        m=1,
+        years=91 - current_age,
+        years_until_death=91 - current_age,
+        current_age=current_age,
+        years_until_retirement=retirement_age - current_age,
+        claim_age=max(retirement_age, 67),
+        income_path=ConstantRealIncomePath(80000, 0),
+    )
+    params.update(overrides)
+    model = PersonalFinanceModel(params)
+    model.simulate()
+    return model.pension_income[0, -1]
+
+
+def test_benefit_does_not_depend_on_age_at_the_start_of_the_simulation():
+    # Only simulated years used to count: starting at 50 credited 17 of 35
+    # years, and someone already retired got nothing
+    expected = simulate_pension(22, 67)
+    assert expected > 25000
+    assert simulate_pension(50, 67) == pytest.approx(expected)
+    assert simulate_pension(75, 67) == pytest.approx(expected)
+
+
+def test_past_earnings_stop_at_the_actual_retirement_age():
+    # retired at 42, 18 years ago: 20 years of earnings, not 38
+    assert simulate_pension(60, 42) == pytest.approx(simulate_pension(30, 42))
+    assert 0 < simulate_pension(60, 42) < simulate_pension(60, 67)
+    uk = {"tax_region": "UK"}
+    assert simulate_pension(60, 42, **uk) == pytest.approx(simulate_pension(30, 42, **uk))
+
+
+@pytest.mark.parametrize("tax_region", ["California", "UK"])
+def test_no_pension_under_ten_years_of_work(tax_region):
+    assert simulate_pension(22, 31, tax_region=tax_region) == 0
+    assert simulate_pension(22, 32, tax_region=tax_region) > 0
+
+
+def test_agi_wage_multiplier_does_not_rewrite_past_earnings():
+    agi = {"cdf_points": {1: 1.0}, "wage_multiplier": 0.0, "returns_multiplier": 1.0}
+    assert simulate_pension(66, 67, agi_params=agi) == pytest.approx(
+        simulate_pension(66, 66)
+    )
