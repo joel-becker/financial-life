@@ -248,7 +248,7 @@ class PersonalFinanceModel:
 
         # Handle retirement contributions or withdrawals
         if not is_retired:
-            self.calculate_retirement_contribution(t, total_real_income, current_age)
+            self.calculate_retirement_contribution(t, self.income[:, t], current_age)
         else:
             # Withdrawals target last year's consumption; at t=0 there is
             # none yet (and consumption[:, -1] would read the last column)
@@ -617,12 +617,12 @@ class PersonalFinanceModel:
             self.retirement_account[:, t + 1] = self.retirement_account[:, t]
             self.financial_wealth[:, t + 1] = self.financial_wealth[:, t]
 
-    def calculate_retirement_contribution(self, t, total_real_income, current_age):
+    def calculate_retirement_contribution(self, t, wages, current_age):
         contribution = np.minimum(
             self.retirement_accounts.calculate_contribution(
-                total_real_income, current_age, self.retirement_contribution_rate
+                wages, current_age, self.retirement_contribution_rate
             ),
-            total_real_income * 0.9,
+            wages * 0.9,
         )
         self.retirement_contributions[:, t] = contribution
         return contribution

@@ -42,6 +42,7 @@ class RetirementAccounts:
         self.roth_ira_limit = 7500
         self.catchup_contribution_age = 50
         self.catchup_401k = 8000
+        self.catchup_401k_ages_60_to_63 = 11250
         self.catchup_ira = 1100
         # First whole age past 59.5, when the 10% early-withdrawal tax ends
         self.penalty_free_age = 60
@@ -59,7 +60,9 @@ class RetirementAccounts:
     def _calculate_us_401k_contribution(self, income, age, contribution_rate):
         base_contribution = income * contribution_rate
         limit = self.traditional_401k_limit
-        if age >= self.catchup_contribution_age:
+        if 60 <= age <= 63:
+            limit += self.catchup_401k_ages_60_to_63
+        elif age >= self.catchup_contribution_age:
             limit += self.catchup_401k
         return np.minimum(base_contribution, limit)
 

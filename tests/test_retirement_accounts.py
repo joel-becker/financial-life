@@ -36,9 +36,10 @@ def test_us_401k_limit_applies():
     assert contribution[0] == 24500.0
 
 
-def test_us_catchup_after_50():
+@pytest.mark.parametrize(
+    "age, limit", [(49, 24500), (50, 32500), (59, 32500), (60, 35750), (63, 35750), (64, 32500)]
+)
+def test_us_catchup_from_50_is_larger_at_60_to_63(age, limit):
     accounts = RetirementAccounts("California")
-    contribution = accounts.calculate_contribution(
-        np.array([500000.0]), np.array([55]), 0.1
-    )
-    assert contribution[0] == 32500.0
+    contribution = accounts.calculate_contribution(np.array([500000.0]), age, 0.1)
+    assert contribution[0] == limit

@@ -122,6 +122,16 @@ def test_retirees_make_no_contributions():
     assert model.retirement_contributions[0, 1] == 0.0
 
 
+def test_contributions_come_from_wages_not_pension():
+    # still working at 72 with Social Security: 5% of the 100k salary
+    model = PersonalFinanceModel(make_params(current_age=72, years_until_retirement=5))
+    model.income = np.full((1, 3), 100000.0)
+    model.pension_income[:] = 40000.0
+    model.initialize_simulation()
+    model.simulate_year(0, np.zeros((1, 3)))
+    assert model.retirement_contributions[0, 0] == pytest.approx(5000.0)
+
+
 def test_capital_gains_taxed_in_year_earned():
     # gains in year t must be visible to that year's tax calculation
     params = make_params(charitable_giving_rate=0.0)
