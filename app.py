@@ -409,12 +409,11 @@ with st.expander("Portfolio Construction"):
 
         # Correlations
         st.markdown("#### Asset Correlations")
-        if num_assets > 1:
-            correlation_cols = st.columns(num_assets * (num_assets - 1) // 2)
+        correlation_cols = st.columns(3)
         col_index = 0
         for i in range(num_assets):
             for j in range(i + 1, num_assets):
-                with correlation_cols[col_index]:
+                with correlation_cols[col_index % 3]:
                     correlation = st.slider(
                         f"Corr {i + 1}-{j + 1}", -1.0, 1.0, 0.2, key=f"corr_{i}_{j}"
                     )
@@ -771,7 +770,8 @@ if st.button("Generate Financial Advice"):
             ],
             columns=["Change", impact_column],
         )
-        st.dataframe(
+        # Not st.dataframe, which cuts long rows off before the new value
+        st.table(
             advice_table.style.format({impact_column: "{:+.2f}%"}).map(
                 lambda impact: "color: green" if impact > 0 else "color: red",
                 subset=[impact_column],

@@ -59,7 +59,7 @@ def simulated_params(monkeypatch):
 def advice_table(at):
     at.button[0].click()
     run_cleanly(at)
-    return at.dataframe[0].value
+    return at.table[0].value
 
 
 # Every mode the page offers
@@ -224,7 +224,7 @@ def test_advice_explains_a_plan_with_no_spending_in_some_years(app):
     app.button[0].click()
     run_cleanly(app)
     assert "nothing to spend" in app.warning[0].value
-    assert not app.dataframe
+    assert not app.table
 
 
 def test_advice_runs_for_any_number_of_assets_in_the_uk(app):
