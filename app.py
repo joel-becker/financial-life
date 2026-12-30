@@ -4,16 +4,52 @@ import squigglepy as sq
 import streamlit as st
 
 from config import parameters
-from config.parameters import input_params
-from models.analysis import get_risk_aversion, marginal_change_analysis
+from models.analysis import (
+    MAX_CONSUMPTION_FRACTION,
+    MAX_RETIREMENT_CONTRIBUTION_RATE,
+    PlanRunsOutOfMoneyError,
+    describe_change,
+    get_risk_aversion,
+    marginal_change_analysis,
+    run_simulation,
+)
 from models.income_paths import (
     ARIncomePath,
     ConstantRealIncomePath,
     ExponentialGrowthIncomePath,
     LinearGrowthIncomePath,
 )
-from models.personal_finance import PersonalFinanceModel
-from utils.plot import plot_model_output
+from utils.plot import plot_model_output, summarise_paths
+
+# How the caches below tell income paths apart: by type and settings
+INCOME_PATH_HASHES = {
+    income_path_class: lambda path: (type(path).__name__, vars(path))
+    for income_path_class in (
+        ARIncomePath,
+        ConstantRealIncomePath,
+        ExponentialGrowthIncomePath,
+        LinearGrowthIncomePath,
+    )
+}
+# The autoregressive baseline, which is normal when base income is 0
+INCOME_PATH_HASHES |= {sq.LognormalDistribution: vars, sq.NormalDistribution: vars}
+
+
+# Caching is safe because the same params always give the same paths. Only the
+# yearly summaries are kept, as the paths themselves can take over 100 MB.
+@st.cache_data(max_entries=100, show_spinner="Simulating...", hash_funcs=INCOME_PATH_HASHES)
+def simulate_yearly_summaries(params):
+    return {name: summarise_paths(paths) for name, paths in run_simulation(params).items()}
+
+
+@st.cache_data(
+    max_entries=100,
+    show_spinner="Analyzing your financial scenario...",
+    hash_funcs=INCOME_PATH_HASHES,
+)
+def analyse_nearby_plans(params, risk_aversion):
+    return marginal_change_analysis(params, risk_aversion)
+
 
 # Configurations
 st.set_page_config(
@@ -54,6 +90,10 @@ with st.expander("How does the model work?"):
     )
 
 st.markdown("### Parameters")
+
+# Problems with the inputs, shown together above the results: most inputs sit
+# in collapsed panels, where a message would go unseen
+input_errors = []
 
 st.markdown("#### Background Information")
 
@@ -122,9 +162,6 @@ with st.expander("Income Options"):
             help="The reservation income, a lower bound that you don't expect to dip below.",
         )
 
-# Default to Linear Growth with 3% growth rate
-default_income_path = LinearGrowthIncomePath(base_income, 0.03, 5000)
-
 with st.expander("Advanced Income Path Options"):
     income_path_type = st.selectbox(
         "Select income path type",
@@ -133,12 +170,18 @@ with st.expander("Advanced Income Path Options"):
     )
 
     if income_path_type == "Autoregressive":
-        ar_coefficients = st.text_input(
+        ar_coefficients_text = st.text_input(
             "AR coefficients (comma-separated)",
             "0.5,0.3",
             help="Autoregressive coefficients for income model.",
         )
-        ar_coefficients = [float(x) for x in ar_coefficients.split(",")]
+        try:
+            ar_coefficients = [float(x) for x in ar_coefficients_text.split(",")]
+        except ValueError:
+            ar_coefficients = []
+            input_errors.append(
+                "AR coefficients must be numbers separated by commas, such as 0.5,0.3."
+            )
         income_sd = st.slider(
             "Income standard deviation",
             0,
@@ -215,9 +258,9 @@ with st.expander("Spending Options"):
         wealth_fraction_consumed_before_retirement = st.slider(
             "Fraction of annualized total wealth consumed (before retirement)",
             0.0,
-            2.0,
+            MAX_CONSUMPTION_FRACTION,
             1.15,
-            help="Annualized total wealth refers to your total wealth (including all future income, excluding income this year) divided by the number of years you have left to live.",
+            help="Annualized total wealth refers to your total wealth (including this year's income and all future income, less estimated tax) divided by the number of years you have left to live.",
         )
 
     with col2:
@@ -231,9 +274,9 @@ with st.expander("Spending Options"):
         wealth_fraction_consumed_after_retirement = st.slider(
             "Fraction of annualized total wealth consumed (after retirement)",
             0.0,
-            2.0,
+            MAX_CONSUMPTION_FRACTION,
             1.05,
-            help="Beyond this, it is assumed that you will spend all of your retirement income.",
+            help="The same measure as before retirement, applied from the year you retire.",
         )
 
     st.markdown("##### Consumption Constraints")
@@ -256,9 +299,6 @@ with st.expander("Spending Options"):
             2.0,
             help="An upper limit on spending: your total wealth divided by the years you have left, times this. Minimum consumption takes priority.",
         )
-
-# Use the selected income path or the default
-income_path = income_path if "income_path" in locals() else default_income_path
 
 st.markdown("#### Investment and Savings")
 
@@ -303,7 +343,7 @@ with st.expander("Portfolio Construction"):
             bond_weight = st.slider(
                 "Bond allocation",
                 0.0,
-                1.0 - stock_weight,
+                1.0,
                 0.15,
                 help="Proportion of your portfolio allocated to bonds.",
             )
@@ -311,11 +351,12 @@ with st.expander("Portfolio Construction"):
             real_estate_weight = st.slider(
                 "Real estate allocation",
                 0.0,
-                1.0 - stock_weight - bond_weight,
+                1.0,
                 0.15,
                 help="Proportion of your portfolio allocated to real estate.",
             )
 
+        asset_names = ["stocks", "bonds", "real estate"]
         portfolio_weights = np.array([stock_weight, bond_weight, real_estate_weight])
         asset_returns = parameters.DEFAULT_ASSET_RETURNS
         asset_volatilities = parameters.DEFAULT_ASSET_VOLATILITIES
@@ -324,6 +365,7 @@ with st.expander("Portfolio Construction"):
         num_assets = st.number_input(
             "Number of assets", min_value=1, max_value=10, value=3
         )
+        asset_names = [f"asset {i + 1}" for i in range(num_assets)]
         portfolio_weights = []
         asset_returns = []
         asset_volatilities = []
@@ -367,12 +409,11 @@ with st.expander("Portfolio Construction"):
 
         # Correlations
         st.markdown("#### Asset Correlations")
-        if num_assets > 1:
-            correlation_cols = st.columns(num_assets * (num_assets - 1) // 2)
+        correlation_cols = st.columns(3)
         col_index = 0
         for i in range(num_assets):
             for j in range(i + 1, num_assets):
-                with correlation_cols[col_index]:
+                with correlation_cols[col_index % 3]:
                     correlation = st.slider(
                         f"Corr {i + 1}-{j + 1}", -1.0, 1.0, 0.2, key=f"corr_{i}_{j}"
                     )
@@ -383,6 +424,25 @@ with st.expander("Portfolio Construction"):
         portfolio_weights = np.array(portfolio_weights)
         asset_returns = np.array(asset_returns)
         asset_volatilities = np.array(asset_volatilities)
+
+        # Rounding can put the smallest eigenvalue of a valid matrix just below 0
+        if np.linalg.eigvalsh(asset_correlations).min() < -1e-8:
+            input_errors.append(
+                "These asset correlations can't all be true at once. For example, "
+                "three assets can't each move opposite to the other two."
+            )
+
+total_weight = portfolio_weights.sum()
+if total_weight == 0:
+    input_errors.append("At least one asset needs a portfolio weight above zero.")
+elif not np.isclose(total_weight, 1):
+    portfolio_weights = portfolio_weights / total_weight
+    scaled_mix = ", ".join(
+        f"{name} {weight:.1%}" for name, weight in zip(asset_names, portfolio_weights)
+    )
+    st.warning(
+        f"Your portfolio weights add up to {total_weight:.1%}, so they have been scaled to 100%: {scaled_mix}."
+    )
 
 with st.expander("Cash Management"):
     max_cash_threshold = st.slider(
@@ -399,6 +459,8 @@ with st.expander("Cash Management"):
         3_000,
         help="Minimum amount of cash you want to hold at any given time.",
     )
+    if min_cash_threshold > max_cash_threshold:
+        input_errors.append("Minimum cash on hand can't be more than maximum cash on hand.")
 
 st.markdown("#### Retirement")
 
@@ -427,9 +489,9 @@ with st.expander("Retirement Account Settings"):
     retirement_contribution_rate = st.slider(
         "Retirement contribution rate",
         0.0,
-        0.5,
+        MAX_RETIREMENT_CONTRIBUTION_RATE,
         0.05,
-        help="Percentage of income contributed to retirement accounts each year.",
+        help="Fraction of income contributed to retirement accounts each year.",
     )
 
 st.markdown("#### Charitable Giving")
@@ -439,11 +501,11 @@ with st.expander("Charitable Giving Options"):
 
     with col1:
         charitable_giving_rate = st.slider(
-            "Charitable giving rate (% of income)",
+            "Charitable giving rate (fraction of income)",
             0.0,
             1.0,
             0.0,
-            help="Percentage of your income that you plan to donate to charity each year.",
+            help="Fraction of your income that you plan to donate to charity each year.",
         )
 
     with col2:
@@ -535,6 +597,12 @@ with st.expander("AGI Impact Parameters"):
                 help="Factor by which investment returns change after AGI (e.g., 2.0 means returns double)",
             )
 
+        agi_probabilities = [prob_2_years, prob_5_years, prob_10_years, prob_20_years]
+        if agi_probabilities != sorted(agi_probabilities):
+            input_errors.append(
+                "AGI probabilities are cumulative, so they can't fall from one horizon to the next."
+            )
+
         agi_params = {
             "cdf_points": {
                 2: prob_2_years,
@@ -548,9 +616,12 @@ with st.expander("AGI Impact Parameters"):
     else:
         agi_params = None
 
-# Validate ages before building the simulation
 if age_at_death < current_age:
-    st.error("Expected age at death must be at least your current age.")
+    input_errors.append("Expected age at death must be at least your current age.")
+
+if input_errors:
+    for message in input_errors:
+        st.error(message)
     st.stop()
 
 # Construct the input parameters dictionary
@@ -618,13 +689,12 @@ variables_to_plot = st.multiselect(
 )
 
 # Run the financial life model with the input parameters
-model = PersonalFinanceModel(input_params)
-model.simulate()
-results = model.get_results()
+summaries = simulate_yearly_summaries(input_params)
 
 # Display a plot
 if variables_to_plot:
-    st.pyplot(plot_model_output(results, variables_to_plot))
+    currency = "£" if tax_region == "UK" else "$"
+    st.pyplot(plot_model_output(summaries, variables_to_plot, currency))
 else:
     st.info("Select at least one variable to plot.")
 
@@ -674,57 +744,37 @@ risk_aversion_choice = st.radio(
 risk_aversion = get_risk_aversion(risk_aversion_choice)
 
 if st.button("Generate Financial Advice"):
-    with st.spinner("Analyzing your financial scenario..."):
-        changes = marginal_change_analysis(input_params, m, risk_aversion)
+    try:
+        changes = analyse_nearby_plans(input_params, risk_aversion)
+    except PlanRunsOutOfMoneyError:
+        st.warning(
+            "In some of the simulated futures, this plan leaves you with nothing to spend in at least one year. "
+            "At this level of risk aversion nothing else can make up for that, so nearby plans can't be compared. "
+            "Change the plan so that you always have some income or savings, or choose Low risk aversion."
+        )
+        st.stop()
 
-        st.success("Analysis complete!")
-        if changes:
-            st.write(
-                "Here are some suggestions that could impact your financial outcomes:"
-            )
+    if not any(change["percent_improvement"] > 0 for change in changes):
+        st.write("None of the nearby plans we tested beats your current one.")
 
-            # Create a table for the changes
-            table_data = []
-            for change in changes[:5]:  # Show top 5 changes
-                if change["parameter"] == "portfolio_weights":
-                    change_0 = float(change["change"][0])
-                    change_1 = float(change["change"][1])
-                    change_2 = float(change["change"][2])
-                    advice = (
-                        f"Adjust your investment portfolio:\n"
-                        f"stocks: {change_0:.1%},\n"
-                        f"bonds: {change_1:.1%},\n"
-                        f"real estate: {change_2:.1%}"
-                    )
-                elif change["parameter"] == "years_until_retirement":
-                    change_value = float(change["change"])
-                    if change_value > 0:
-                        advice = f"Increase your retirement age by {abs(change_value):.0f} years."
-                    else:
-                        advice = f"Decrease your retirement age by {abs(change_value):.0f} years."
-                else:
-                    change_value = float(change["change"])
-                    param_name = change["parameter"].replace("_", " ").title()
-                    direction = "Increase" if change_value > 0 else "Decrease"
-                    advice = f"{direction} your {param_name.lower()} by {abs(change_value):.1%}."
-
-                impact = f"{change['percent_improvement']:.2f}%"
-                table_data.append([advice, impact])
-
-            # Display the table without index
-            df = pd.DataFrame(
-                table_data, columns=["Suggested Change",
-                                     "Impact on Lifetime Utility"]
-            )
-            st.dataframe(
-                df.style.applymap(
-                    lambda x: "color: green"
-                    if x.endswith("%") and float(x[:-1]) > 0
-                    else "color: red",
-                    subset=["Impact on Lifetime Utility"],
-                ),
-                hide_index=True,
-            )
-        else:
-            st.write(
-                "Your current financial plan looks optimal based on our analysis.")
+    if changes:
+        st.write(
+            "These small changes make the most difference. The impact is the change in steady yearly spending "
+            "that would be worth as much to you: green leaves you better off and red leaves you worse off."
+        )
+        impact_column = "Impact on Yearly Spending"
+        advice_table = pd.DataFrame(
+            [
+                (describe_change(change, asset_names), change["percent_improvement"])
+                for change in changes[:5]
+            ],
+            columns=["Change", impact_column],
+        )
+        # Not st.dataframe, which cuts long rows off before the new value
+        st.table(
+            advice_table.style.format({impact_column: "{:+.2f}%"}).map(
+                lambda impact: "color: green" if impact > 0 else "color: red",
+                subset=[impact_column],
+            ),
+            hide_index=True,
+        )
