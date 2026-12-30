@@ -443,9 +443,9 @@ class PersonalFinanceModel:
         # Calculate AIME (Average Indexed Monthly Earnings): the top 35
         # earning years divided by 35 years of months — shorter careers
         # average in zeros, per SSA rules
-        max_taxable_earnings = self.tax_system.max_taxable_earnings
         indexed_earnings = np.minimum(
-            self.income[:, : self.years_until_retirement], max_taxable_earnings
+            self.income[:, : self.years_until_retirement],
+            self.tax_system.ss_wage_base,
         )
         top_35 = np.sort(indexed_earnings, axis=1)[:, -35:]
         aime = np.sum(top_35, axis=1) / (35 * 12)

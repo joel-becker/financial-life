@@ -77,13 +77,11 @@ class TaxSystem:
         self.niit_threshold = 200000.0
         self.additional_medicare_rate = 0.009
         self.additional_medicare_threshold = 200000.0
-        self.max_taxable_earnings = 184500.0
-        self.bend_points = [1226.0, 7391.0]
+        self.bend_points = [1286.0, 7749.0]
         self.pia_factors = [0.9, 0.32, 0.15]
         self.fra = 67.0
-        # Maximum monthly SS benefit by claiming age (2026; 62/70 derived
-        # from 2025 values + COLA, approximate)
-        self.ss_max_monthly_benefit = {62: 2910.0, 67: 4152.0, 70: 5251.0}
+        # Maximum monthly SS benefit by claiming age, 2026
+        self.ss_max_monthly_benefit = {62: 2969.0, 67: 4152.0, 70: 5181.0}
         self.charitable_donation_limit = 0.60
 
     def _initialize_california_parameters(self):
