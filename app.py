@@ -316,6 +316,7 @@ with st.expander("Portfolio Construction"):
                 help="Proportion of your portfolio allocated to real estate.",
             )
 
+        asset_names = ["stocks", "bonds", "real estate"]
         portfolio_weights = np.array([stock_weight, bond_weight, real_estate_weight])
         asset_returns = parameters.DEFAULT_ASSET_RETURNS
         asset_volatilities = parameters.DEFAULT_ASSET_VOLATILITIES
@@ -324,6 +325,7 @@ with st.expander("Portfolio Construction"):
         num_assets = st.number_input(
             "Number of assets", min_value=1, max_value=10, value=3
         )
+        asset_names = [f"asset {i + 1}" for i in range(num_assets)]
         portfolio_weights = []
         asset_returns = []
         asset_volatilities = []
@@ -687,14 +689,9 @@ if st.button("Generate Financial Advice"):
             table_data = []
             for change in changes[:5]:  # Show top 5 changes
                 if change["parameter"] == "portfolio_weights":
-                    change_0 = float(change["change"][0])
-                    change_1 = float(change["change"][1])
-                    change_2 = float(change["change"][2])
-                    advice = (
-                        f"Adjust your investment portfolio:\n"
-                        f"stocks: {change_0:.1%},\n"
-                        f"bonds: {change_1:.1%},\n"
-                        f"real estate: {change_2:.1%}"
+                    advice = "Adjust your investment portfolio: " + ", ".join(
+                        f"{name}: {float(weight_change):.1%}"
+                        for name, weight_change in zip(asset_names, change["change"])
                     )
                 elif change["parameter"] == "years_until_retirement":
                     change_value = float(change["change"])
@@ -717,7 +714,7 @@ if st.button("Generate Financial Advice"):
                                      "Impact on Lifetime Utility"]
             )
             st.dataframe(
-                df.style.applymap(
+                df.style.map(
                     lambda x: "color: green"
                     if x.endswith("%") and float(x[:-1]) > 0
                     else "color: red",
