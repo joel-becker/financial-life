@@ -5,7 +5,14 @@ import streamlit as st
 
 from config import parameters
 from config.parameters import input_params
-from models.analysis import get_risk_aversion, marginal_change_analysis
+from models.analysis import (
+    MAX_CONSUMPTION_FRACTION,
+    MAX_RETIREMENT_CONTRIBUTION_RATE,
+    PlanRunsOutOfMoneyError,
+    describe_change,
+    get_risk_aversion,
+    marginal_change_analysis,
+)
 from models.income_paths import (
     ARIncomePath,
     ConstantRealIncomePath,
@@ -215,7 +222,7 @@ with st.expander("Spending Options"):
         wealth_fraction_consumed_before_retirement = st.slider(
             "Fraction of annualized total wealth consumed (before retirement)",
             0.0,
-            2.0,
+            MAX_CONSUMPTION_FRACTION,
             1.15,
             help="Annualized total wealth refers to your total wealth (including all future income, excluding income this year) divided by the number of years you have left to live.",
         )
@@ -231,7 +238,7 @@ with st.expander("Spending Options"):
         wealth_fraction_consumed_after_retirement = st.slider(
             "Fraction of annualized total wealth consumed (after retirement)",
             0.0,
-            2.0,
+            MAX_CONSUMPTION_FRACTION,
             1.05,
             help="Beyond this, it is assumed that you will spend all of your retirement income.",
         )
@@ -429,7 +436,7 @@ with st.expander("Retirement Account Settings"):
     retirement_contribution_rate = st.slider(
         "Retirement contribution rate",
         0.0,
-        0.5,
+        MAX_RETIREMENT_CONTRIBUTION_RATE,
         0.05,
         help="Percentage of income contributed to retirement accounts each year.",
     )
@@ -677,51 +684,36 @@ risk_aversion = get_risk_aversion(risk_aversion_choice)
 
 if st.button("Generate Financial Advice"):
     with st.spinner("Analyzing your financial scenario..."):
-        changes = marginal_change_analysis(input_params, m, risk_aversion)
-
-        st.success("Analysis complete!")
-        if changes:
-            st.write(
-                "Here are some suggestions that could impact your financial outcomes:"
+        try:
+            changes = marginal_change_analysis(input_params, risk_aversion)
+        except PlanRunsOutOfMoneyError:
+            st.warning(
+                "In some of the simulated futures, this plan leaves you with nothing to spend in at least one year. "
+                "At this level of risk aversion nothing else can make up for that, so nearby plans can't be compared. "
+                "Change the plan so that you always have some income or savings, or choose Low risk aversion."
             )
+            st.stop()
 
-            # Create a table for the changes
-            table_data = []
-            for change in changes[:5]:  # Show top 5 changes
-                if change["parameter"] == "portfolio_weights":
-                    advice = "Adjust your investment portfolio: " + ", ".join(
-                        f"{name}: {float(weight_change):.1%}"
-                        for name, weight_change in zip(asset_names, change["change"])
-                    )
-                elif change["parameter"] == "years_until_retirement":
-                    change_value = float(change["change"])
-                    if change_value > 0:
-                        advice = f"Increase your retirement age by {abs(change_value):.0f} years."
-                    else:
-                        advice = f"Decrease your retirement age by {abs(change_value):.0f} years."
-                else:
-                    change_value = float(change["change"])
-                    param_name = change["parameter"].replace("_", " ").title()
-                    direction = "Increase" if change_value > 0 else "Decrease"
-                    advice = f"{direction} your {param_name.lower()} by {abs(change_value):.1%}."
+    if not any(change["percent_improvement"] > 0 for change in changes):
+        st.write("None of the nearby plans we tested beats your current one.")
 
-                impact = f"{change['percent_improvement']:.2f}%"
-                table_data.append([advice, impact])
-
-            # Display the table without index
-            df = pd.DataFrame(
-                table_data, columns=["Suggested Change",
-                                     "Impact on Lifetime Utility"]
-            )
-            st.dataframe(
-                df.style.map(
-                    lambda x: "color: green"
-                    if x.endswith("%") and float(x[:-1]) > 0
-                    else "color: red",
-                    subset=["Impact on Lifetime Utility"],
-                ),
-                hide_index=True,
-            )
-        else:
-            st.write(
-                "Your current financial plan looks optimal based on our analysis.")
+    if changes:
+        st.write(
+            "These small changes make the most difference. The impact is the change in steady yearly spending "
+            "that would be worth as much to you: green leaves you better off and red leaves you worse off."
+        )
+        impact_column = "Impact on Yearly Spending"
+        advice_table = pd.DataFrame(
+            [
+                (describe_change(change, asset_names), change["percent_improvement"])
+                for change in changes[:5]
+            ],
+            columns=["Change", impact_column],
+        )
+        st.dataframe(
+            advice_table.style.format({impact_column: "{:+.2f}%"}).map(
+                lambda impact: "color: green" if impact > 0 else "color: red",
+                subset=[impact_column],
+            ),
+            hide_index=True,
+        )
