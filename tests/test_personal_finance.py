@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from config.parameters import input_params
 from models.personal_finance import PersonalFinanceModel
@@ -45,3 +46,10 @@ def test_calculate_charitable_donations_cap():
         0, np.array([100000.0, 200000.0, 300000.0])
     )
     np.testing.assert_array_almost_equal(donations, np.array([5000.0, 10000.0, 10000.0]))
+
+
+@pytest.mark.parametrize("weights", [[0.5, 0.15, 0.15], [0.7, 0.3, 0.3]])
+def test_portfolio_weights_must_sum_to_one(weights):
+    # at 0.8 a fifth of the portfolio silently earned nothing
+    with pytest.raises(ValueError, match="sum to 1"):
+        PersonalFinanceModel({**input_params, "portfolio_weights": weights})

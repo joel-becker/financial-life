@@ -74,6 +74,11 @@ class PersonalFinanceModel:
 
         self.tax_region = input_params["tax_region"]
         self.portfolio_weights = input_params["portfolio_weights"]
+        if not np.isclose(np.sum(self.portfolio_weights), 1):
+            raise ValueError(
+                "Portfolio weights must sum to 1, but sum to "
+                f"{np.sum(self.portfolio_weights):.4g}"
+            )
         self.asset_returns = input_params["asset_returns"]
         self.asset_volatilities = input_params["asset_volatilities"]
         self.asset_correlations = input_params["asset_correlations"]
