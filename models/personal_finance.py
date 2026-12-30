@@ -15,6 +15,10 @@ from utils.helpers import sample_or_broadcast
 
 class PersonalFinanceModel:
     def __init__(self, input_params):
+        # squigglepy samples distributions from its own generator. Seeding it
+        # from NumPy's means np.random.seed() reproduces a whole run
+        sq.set_seed(np.random.randint(2**31))
+
         # Initialize parameters
         self.m = input_params["m"]
         self.years = input_params["years"]
