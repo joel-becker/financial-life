@@ -11,6 +11,7 @@ from models.analysis import (
     describe_change,
     get_risk_aversion,
     marginal_change_analysis,
+    run_simulation,
 )
 from models.income_paths import (
     ARIncomePath,
@@ -18,8 +19,7 @@ from models.income_paths import (
     ExponentialGrowthIncomePath,
     LinearGrowthIncomePath,
 )
-from models.personal_finance import PersonalFinanceModel
-from utils.plot import plot_model_output
+from utils.plot import plot_model_output, summarise_paths
 
 # Configurations
 st.set_page_config(
@@ -660,13 +660,13 @@ variables_to_plot = st.multiselect(
 )
 
 # Run the financial life model with the input parameters
-model = PersonalFinanceModel(input_params)
-model.simulate()
-results = model.get_results()
+results = run_simulation(input_params)
+summaries = {name: summarise_paths(paths) for name, paths in results.items()}
 
 # Display a plot
 if variables_to_plot:
-    st.pyplot(plot_model_output(results, variables_to_plot))
+    currency = "£" if tax_region == "UK" else "$"
+    st.pyplot(plot_model_output(summaries, variables_to_plot, currency))
 else:
     st.info("Select at least one variable to plot.")
 

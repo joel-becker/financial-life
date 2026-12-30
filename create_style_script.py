@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import toml
 
 # Read the config file
-config = toml.load(".streamlit/config.toml")
+config = toml.load(Path(__file__).parent / ".streamlit" / "config.toml")
 
 # Extract the color configuration
 primary_color = config["theme"]["primaryColor"].strip()
@@ -28,15 +30,3 @@ mplstyle = {
     'patch.facecolor': primary_color,
     'patch.edgecolor': primary_color,
 }
-
-# Write matplotlib style settings to .mplstyle file
-#with open("plot_style.mplstyle", "w") as f:
-#    for key, value in mplstyle.items():
-#        print(f"{key}:{value}")
-#        f.write(f"{key}:{value}\n")
-#
-#with open("plot_style.mplstyle", "w") as f:
-#    for key, value in mplstyle.items():
-#        # Use repr() function to get a string containing a printable representation of 'value'
-#        print(f"{key}: {repr(value)}")
-#        f.write(f"{key}: {repr(value)}\n")

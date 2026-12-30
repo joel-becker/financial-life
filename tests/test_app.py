@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import utils.plot
 from models.personal_finance import PersonalFinanceModel
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
@@ -63,6 +64,20 @@ def test_app_runs_at_its_defaults(app):
 def test_app_runs_in_every_tax_region(app):
     for region in widget(app.selectbox, "Select tax region").options:
         set_values(app, app.selectbox, {"Select tax region": region})
+
+
+@pytest.mark.parametrize("region, currency", [("Texas", "$"), ("UK", "£")])
+def test_charts_use_the_currency_of_the_tax_region(monkeypatch, app, region, currency):
+    currencies = []
+    draw = utils.plot.plot_model_output
+
+    def recording_draw(summaries, variables, currency):
+        currencies.append(currency)
+        return draw(summaries, variables, currency)
+
+    monkeypatch.setattr(utils.plot, "plot_model_output", recording_draw)
+    set_values(app, app.selectbox, {"Select tax region": region})
+    assert currencies == [currency]
 
 
 def test_app_runs_with_every_income_path(app):
