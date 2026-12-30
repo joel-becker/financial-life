@@ -1,6 +1,6 @@
-.spec_story/*
+.specstory/
 
-##.streamlit/
+.streamlit/secrets.toml
 test/*
 
 # Byte-compiled / optimized / DLL files
