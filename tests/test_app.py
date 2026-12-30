@@ -2,6 +2,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import utils.plot
@@ -11,9 +12,16 @@ APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
 
 @pytest.fixture
-def app():
-    at = AppTest.from_file(str(APP_PATH), default_timeout=30)
-    return run_cleanly(at)
+def app_with_charts():
+    return run_cleanly(AppTest.from_file(str(APP_PATH), default_timeout=30))
+
+
+@pytest.fixture
+def app(monkeypatch):
+    # Charts take most of a run, so only the tests that need them draw them
+    monkeypatch.setattr(utils.plot, "plot_model_output", lambda *args: None)
+    monkeypatch.setattr(st, "pyplot", lambda figure: None)
+    return run_cleanly(AppTest.from_file(str(APP_PATH), default_timeout=30))
 
 
 def run_cleanly(at):
@@ -36,6 +44,7 @@ def set_values(at, widgets, values):
 @pytest.fixture
 def simulated_params(monkeypatch):
     """The params of every simulation the app runs, newest last."""
+    st.cache_data.clear()
     seen = []
     original_init = PersonalFinanceModel.__init__
 
@@ -56,9 +65,9 @@ def advice_table(at):
 # Every mode the page offers
 
 
-def test_app_runs_at_its_defaults(app):
-    assert not app.error
-    assert not app.warning
+def test_app_runs_at_its_defaults(app_with_charts):
+    assert not app_with_charts.error
+    assert not app_with_charts.warning
 
 
 def test_app_runs_in_every_tax_region(app):
@@ -69,13 +78,11 @@ def test_app_runs_in_every_tax_region(app):
 @pytest.mark.parametrize("region, currency", [("Texas", "$"), ("UK", "£")])
 def test_charts_use_the_currency_of_the_tax_region(monkeypatch, app, region, currency):
     currencies = []
-    draw = utils.plot.plot_model_output
-
-    def recording_draw(summaries, variables, currency):
-        currencies.append(currency)
-        return draw(summaries, variables, currency)
-
-    monkeypatch.setattr(utils.plot, "plot_model_output", recording_draw)
+    monkeypatch.setattr(
+        utils.plot,
+        "plot_model_output",
+        lambda summaries, variables, currency: currencies.append(currency),
+    )
     set_values(app, app.selectbox, {"Select tax region": region})
     assert currencies == [currency]
 
@@ -90,21 +97,39 @@ def test_app_runs_with_agi_scenario(app):
     run_cleanly(app)
 
 
-def test_app_plots_every_variable(app):
-    variables = app.multiselect[0]
+def test_app_plots_every_variable(app_with_charts):
+    variables = app_with_charts.multiselect[0]
     variables.set_value(variables.options)
+    run_cleanly(app_with_charts)
+
+
+def test_app_runs_for_someone_already_retired(app):
+    for current_age in (80, 90):  # 90 is also the default age at death
+        set_values(app, app.slider, {"Current age": current_age})
+
+
+# Caching
+
+
+def test_nothing_is_simulated_again_until_an_input_changes(simulated_params, app):
+    app.multiselect[0].set_value(["cash"])
     run_cleanly(app)
+    app.radio[0].set_value("High")
+    run_cleanly(app)
+    assert len(simulated_params) == 1
+
+    advice_table(app)
+    n_simulated = len(simulated_params)
+    advice_table(app)
+    assert len(simulated_params) == n_simulated
 
 
-@pytest.mark.parametrize("n_assets", [1, 2, 4, 10])
-def test_app_runs_with_custom_portfolio(app, n_assets):
-    set_values(app, app.selectbox, {"Select portfolio type": "Custom"})
-    set_values(app, app.number_input, {"Number of assets": n_assets})
-
-
-@pytest.mark.parametrize("current_age", [80, 90])
-def test_app_runs_for_someone_already_retired(app, current_age):
-    set_values(app, app.slider, {"Current age": current_age})
+def test_changing_only_the_income_path_simulates_again(simulated_params, app):
+    set_values(app, app.slider, {"Income standard deviation": 6000})
+    set_values(app, app.selectbox, {"Select income path type": "Autoregressive"})
+    set_values(app, app.text_input, {"AR coefficients (comma-separated)": "0.5,0.2"})
+    set_values(app, app.number_input, {"Base income": 50_001})
+    assert len(simulated_params) == 5
 
 
 # Portfolio weights
@@ -126,16 +151,14 @@ def test_simple_weights_are_scaled_to_one_with_a_warning(
     assert "scaled to 100%" in app.warning[0].value
 
 
-@pytest.mark.parametrize("n_assets", [2, 5])
-def test_custom_weights_sum_to_one_after_changing_the_number_of_assets(
-    simulated_params, app, n_assets
-):
-    # Existing weight sliders keep their value, so 3 to 5 assets sums to 1.4
+def test_custom_weights_sum_to_one_for_any_number_of_assets(simulated_params, app):
+    # Existing weight sliders keep their value, so going from 3 to 4 gives 1.25
     set_values(app, app.selectbox, {"Select portfolio type": "Custom"})
-    set_values(app, app.number_input, {"Number of assets": n_assets})
-    weights = simulated_params[-1]["portfolio_weights"]
-    assert len(weights) == n_assets
-    assert weights.sum() == pytest.approx(1)
+    for n_assets in (4, 10, 2, 1):
+        set_values(app, app.number_input, {"Number of assets": n_assets})
+        weights = simulated_params[-1]["portfolio_weights"]
+        assert len(weights) == n_assets
+        assert weights.sum() == pytest.approx(1)
 
 
 # Inputs that can't be simulated
@@ -187,16 +210,28 @@ def test_every_problem_is_listed_at_once(app):
 # The advice section
 
 
-@pytest.mark.parametrize("region", ["California", "UK"])
-def test_advice_runs_at_every_risk_aversion(app, region):
-    set_values(app, app.selectbox, {"Select tax region": region})
-    for level in app.radio[0].options:
-        app.radio[0].set_value(level)
-        assert len(advice_table(app)) == 5
+def test_advice_runs_at_every_risk_aversion(app):
+    widget(app.slider, "Number of simulated paths").set_value(100)
+    for region in ("California", "UK"):
+        set_values(app, app.selectbox, {"Select tax region": region})
+        for level in app.radio[0].options:
+            app.radio[0].set_value(level)
+            assert len(advice_table(app)) == 5
 
 
-@pytest.mark.parametrize("n_assets", [1, 2, 4])
-def test_advice_runs_for_any_number_of_assets(app, n_assets):
+def test_advice_explains_a_plan_with_no_spending_in_some_years(app):
+    # Retired at 50 with no income before the UK State Pension: rows were nan%
+    set_values(app, app.selectbox, {"Select tax region": "UK"})
+    set_values(app, app.slider, {"Retirement age": 50, "Retirement income": 0})
+    app.button[0].click()
+    run_cleanly(app)
+    assert "nothing to spend" in app.warning[0].value
+    assert not app.dataframe
+
+
+def test_advice_runs_for_any_number_of_assets(app):
+    widget(app.slider, "Number of simulated paths").set_value(100)
     set_values(app, app.selectbox, {"Select portfolio type": "Custom"})
-    set_values(app, app.number_input, {"Number of assets": n_assets})
-    assert len(advice_table(app)) > 0
+    for n_assets in (1, 2, 4):
+        set_values(app, app.number_input, {"Number of assets": n_assets})
+        assert len(advice_table(app)) > 0

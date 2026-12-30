@@ -21,6 +21,36 @@ from models.income_paths import (
 )
 from utils.plot import plot_model_output, summarise_paths
 
+# How the caches below tell income paths apart: by type and settings
+INCOME_PATH_HASHES = {
+    income_path_class: lambda path: (type(path).__name__, vars(path))
+    for income_path_class in (
+        ARIncomePath,
+        ConstantRealIncomePath,
+        ExponentialGrowthIncomePath,
+        LinearGrowthIncomePath,
+    )
+}
+# The autoregressive baseline, which is normal when base income is 0
+INCOME_PATH_HASHES |= {sq.LognormalDistribution: vars, sq.NormalDistribution: vars}
+
+
+# Caching is safe because the same params always give the same paths. Only the
+# yearly summaries are kept, as the paths themselves can take over 100 MB.
+@st.cache_data(max_entries=100, show_spinner="Simulating...", hash_funcs=INCOME_PATH_HASHES)
+def simulate_yearly_summaries(params):
+    return {name: summarise_paths(paths) for name, paths in run_simulation(params).items()}
+
+
+@st.cache_data(
+    max_entries=100,
+    show_spinner="Analyzing your financial scenario...",
+    hash_funcs=INCOME_PATH_HASHES,
+)
+def analyse_nearby_plans(params, risk_aversion):
+    return marginal_change_analysis(params, risk_aversion)
+
+
 # Configurations
 st.set_page_config(
     page_title="Financial Life App",
@@ -660,8 +690,7 @@ variables_to_plot = st.multiselect(
 )
 
 # Run the financial life model with the input parameters
-results = run_simulation(input_params)
-summaries = {name: summarise_paths(paths) for name, paths in results.items()}
+summaries = simulate_yearly_summaries(input_params)
 
 # Display a plot
 if variables_to_plot:
@@ -716,16 +745,15 @@ risk_aversion_choice = st.radio(
 risk_aversion = get_risk_aversion(risk_aversion_choice)
 
 if st.button("Generate Financial Advice"):
-    with st.spinner("Analyzing your financial scenario..."):
-        try:
-            changes = marginal_change_analysis(input_params, risk_aversion)
-        except PlanRunsOutOfMoneyError:
-            st.warning(
-                "In some of the simulated futures, this plan leaves you with nothing to spend in at least one year. "
-                "At this level of risk aversion nothing else can make up for that, so nearby plans can't be compared. "
-                "Change the plan so that you always have some income or savings, or choose Low risk aversion."
-            )
-            st.stop()
+    try:
+        changes = analyse_nearby_plans(input_params, risk_aversion)
+    except PlanRunsOutOfMoneyError:
+        st.warning(
+            "In some of the simulated futures, this plan leaves you with nothing to spend in at least one year. "
+            "At this level of risk aversion nothing else can make up for that, so nearby plans can't be compared. "
+            "Change the plan so that you always have some income or savings, or choose Low risk aversion."
+        )
+        st.stop()
 
     if not any(change["percent_improvement"] > 0 for change in changes):
         st.write("None of the nearby plans we tested beats your current one.")
