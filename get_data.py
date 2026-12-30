@@ -1,54 +1,47 @@
+import logging
 import os
 
-import yfinance as yf
 import fredapi
-
-import pandas as pd
 import matplotlib.pyplot as plt
+import yfinance as yf
 
-# Fetch historical data from Yahoo Finance
-ticker = yf.Ticker("SPY")  # Let's use S&P 500 as a proxy for the market
-hist = ticker.history(period="max")  # Fetch the last 10 years of data
-
-# Calculate annual returns
-hist["Return"] = hist["Close"].pct_change()
-annual_returns = (
-    hist["Return"].groupby(hist.index.year).apply(lambda x: (1 + x).prod() - 1)
-)
-
-# Fetch inflation data from FRED (set FRED_API_KEY in your environment)
-fred = fredapi.Fred(api_key=os.environ["FRED_API_KEY"])
-inflation = fred.get_series("CPIAUCNS")  # CPI Inflation Rate
-inflation = inflation.resample("Y").last()  # Resample to yearly data
-
-# First convert both series to yearly data
-annual_returns.index = pd.to_datetime(annual_returns.index, format="%Y")
-inflation.index = pd.to_datetime(inflation.index, format="%Y")
-
-inflation_rate = inflation.pct_change()
-start_date = annual_returns.index.min()
-end_date = annual_returns.index.max()
-filtered_inflation = inflation_rate[
-    (inflation_rate.index >= start_date) & (inflation_rate.index <= end_date)
-]
-# Adjust the dates for the inflation data
-adjusted_inflation = filtered_inflation.copy()
-adjusted_inflation.index = adjusted_inflation.index + pd.DateOffset(days=1)
-
-# Assign column names for clarity
-annual_returns.columns = ["Return"]
-adjusted_inflation.columns = ["Inflation"]
-
-# Now you can align both data
-aligned_data = pd.concat([annual_returns, adjusted_inflation], axis=1, join="inner")
-aligned_data.columns = ["Return", "Inflation"]
-
-# Calculate real returns
-real_returns = (1 + aligned_data["Return"]) / (1 + aligned_data["Inflation"]) - 1
+logger = logging.getLogger(__name__)
 
 
-# Plot the distribution of real returns
-real_returns.hist(bins=20)
-plt.show()
+def december_to_december_change(series):
+    """Yearly change, indexed by year. Years without a December value are left out."""
+    decembers = series[series.index.month == 12]
+    return decembers.groupby(decembers.index.year).last().pct_change().dropna()
 
-# Now, you can use the distribution of real returns to inform the returns in your model.
+
+def yearly_real_returns(prices, consumer_price_index):
+    nominal_returns = december_to_december_change(prices)
+    inflation = december_to_december_change(consumer_price_index)
+    years = nominal_returns.index.intersection(inflation.index)
+    return (1 + nominal_returns[years]) / (1 + inflation[years]) - 1
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+
+    # S&P 500 fund as a proxy for the market. Prices include reinvested dividends.
+    prices = yf.Ticker("SPY").history(period="max")["Close"]
+    # Set FRED_API_KEY in your environment
+    consumer_price_index = fredapi.Fred(api_key=os.environ["FRED_API_KEY"]).get_series("CPIAUCNS")
+
+    real_returns = yearly_real_returns(prices, consumer_price_index)
+    logger.info(
+        "Real returns %d to %d: mean %.1f%%, standard deviation %.1f%%",
+        real_returns.index.min(),
+        real_returns.index.max(),
+        real_returns.mean() * 100,
+        real_returns.std() * 100,
+    )
+
+    # Use this distribution to inform the asset returns in config/parameters.py
+    real_returns.hist(bins=20)
+    plt.show()
+
+
+if __name__ == "__main__":
+    main()
