@@ -270,3 +270,17 @@ def test_states_do_not_tax_exempt_income(region):
 
     assert state_tax(60000.0, 30000.0) == pytest.approx(state_tax(30000.0, 0.0))
     assert state_tax(60000.0, 30000.0) < state_tax(60000.0, 0.0)
+
+
+def test_uk_personal_allowance_tapers_away_above_100k():
+    tax = TaxSystem("UK")
+
+    def income_tax(income):
+        return tax.calculate_tax(np.array([income]), wage_income=np.array([0.0]))[0]
+
+    # between 100k and 125,140 each extra pound also exposes 50p of allowance
+    assert income_tax(110000.0) - income_tax(100000.0) == pytest.approx(10000 * 0.60)
+    # HMRC bands on the full 200k, with no allowance left
+    assert income_tax(200000.0) == pytest.approx(
+        37700 * 0.20 + (125140 - 37700) * 0.40 + (200000 - 125140) * 0.45
+    )

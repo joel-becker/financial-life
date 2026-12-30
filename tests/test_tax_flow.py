@@ -189,3 +189,16 @@ def test_future_tax_estimate_equals_the_tax_on_a_level_lifetime():
     model.retirement_withdrawals[:, 0] = 50000.0
     model.calculate_after_tax_income(0, np.array([30000.0 + 25000.0]))
     assert estimated_annual_tax == pytest.approx(model.tax_paid[0, 0])
+
+
+@pytest.mark.parametrize("tax_region, pays_payroll_tax", [("UK", False), ("Texas", True)])
+def test_payroll_tax_after_state_pension_age(tax_region, pays_payroll_tax):
+    # UK employees over State Pension age pay no National Insurance; US
+    # workers pay FICA at any age
+    model = PersonalFinanceModel(make_params(tax_region=tax_region, current_age=70))
+    model.income[:, 0] = 50000.0
+    model.calculate_after_tax_income(0, np.array([50000.0]))
+    income_tax = model.tax_system.calculate_tax(
+        np.array([50000.0]), wage_income=np.array([0.0])
+    )
+    assert (model.tax_paid[0, 0] > income_tax[0] + 1) == pays_payroll_tax

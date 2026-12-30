@@ -38,9 +38,9 @@ class TaxSystem:
             raise ValueError(f"Unsupported tax region: {self.region}")
 
     def _initialize_uk_parameters(self):
-        # UK 2025/26 tax year. The personal-allowance taper above 100k
-        # income is not modeled.
+        # UK 2025/26 tax year
         self.personal_allowance = 12570.0
+        self.personal_allowance_income_limit = 100000.0
         self.basic_rate_threshold = 50270.0
         self.higher_rate_threshold = 125140.0  # additional rate starts here
         self.basic_rate = 0.20
@@ -55,7 +55,13 @@ class TaxSystem:
         self.capital_gains_higher_rate = 0.24
         self.uk_full_pension = 11973.0  # full new State Pension 2025/26
         self.uk_qualifying_years = 35.0
-        self.uk_state_pension_age = 66.0
+
+    def uk_state_pension_age(self, birth_year):
+        # Already in law: rises to 67 by 2028 and to 68 by 2046. Birth years
+        # part-way through a rise are rounded to the nearer age
+        if birth_year <= 1960:
+            return 66
+        return 67 if birth_year <= 1977 else 68
 
     def _initialize_us_parameters(self):
         # Federal parameters, 2026 tax year (single filer)
@@ -188,7 +194,10 @@ class TaxSystem:
                 + capital_gains_tax + niit + additional_medicare)
 
     def _calculate_uk_tax(self, income, capital_gains, wage_income):
-        taxable_income = np.maximum(income - self.personal_allowance, 0.0)
+        # The allowance shrinks by 1 for every 2 of income above the limit
+        allowance_lost = np.maximum(income - self.personal_allowance_income_limit, 0.0) / 2
+        personal_allowance = np.maximum(self.personal_allowance - allowance_lost, 0.0)
+        taxable_income = np.maximum(income - personal_allowance, 0.0)
         basic_rate_tax = np.minimum(taxable_income, self.basic_rate_threshold - self.personal_allowance) * self.basic_rate
         higher_rate_tax = np.maximum(np.minimum(taxable_income, self.higher_rate_threshold) - (self.basic_rate_threshold - self.personal_allowance), 0.0) * self.higher_rate
         additional_rate_tax = np.maximum(taxable_income - self.higher_rate_threshold, 0.0) * self.additional_rate

@@ -120,18 +120,20 @@ def make_uk_model(current_age, years_until_retirement, years=40):
     return PersonalFinanceModel(params)
 
 
-def test_uk_pension_not_paid_before_state_pension_age():
-    # retiring at 45 must not start the State Pension until 66
-    model = make_uk_model(current_age=30, years_until_retirement=15)
-    assert model.calculate_uk_pension(20, np.array([50]))[0] == 0.0
-    assert model.calculate_uk_pension(36, np.array([66]))[0] > 0.0
+@pytest.mark.parametrize("current_age, state_pension_age", [(66, 66), (60, 67), (30, 68)])
+def test_uk_pension_not_paid_before_state_pension_age(current_age, state_pension_age):
+    # retiring at 45 must not start the State Pension early; its age rises
+    # to 67 and then 68 for people born later
+    model = make_uk_model(current_age, years_until_retirement=45 - current_age)
+    assert np.all(model.calculate_uk_pension(0, state_pension_age - 1) == 0)
+    assert np.all(model.calculate_uk_pension(0, state_pension_age) > 0)
 
 
 def test_uk_pension_accrues_from_working_years():
     # retiring at 45 with an assumed working life from age 22 gives 23 of
     # 35 qualifying years, not the full pension
     model = make_uk_model(current_age=30, years_until_retirement=15)
-    benefit = model.calculate_uk_pension(36, np.array([66]))[0]
+    benefit = model.calculate_uk_pension(38, np.array([68]))[0]
     assert benefit == pytest.approx(23.0 / 35.0 * model.tax_system.uk_full_pension)
 
 

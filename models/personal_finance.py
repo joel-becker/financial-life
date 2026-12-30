@@ -359,6 +359,13 @@ class PersonalFinanceModel:
             state_exempt_income=0 if self.tax_region == "UK" else 0.85 * pension,
         )
 
+    def calculate_wages_subject_to_payroll_tax(self, t):
+        # UK workers stop paying National Insurance at State Pension age
+        state_pension_age = self.tax_system.uk_state_pension_age(self.birth_year)
+        if self.tax_region == "UK" and self.current_age + t >= state_pension_age:
+            return np.zeros(self.m)
+        return self.income[:, t]
+
     def apply_income_floor(self):
         # min_income is a reservation wage: it floors labor income during
         # working years only, and must not resurrect wages for retirees
@@ -424,7 +431,9 @@ class PersonalFinanceModel:
         # State Pension cannot be claimed before State Pension age, and
         # qualifying years come from working years, capped at the 35 needed
         # for a full pension
-        claim_age = max(self.claim_age, self.tax_system.uk_state_pension_age)
+        claim_age = max(
+            self.claim_age, self.tax_system.uk_state_pension_age(self.birth_year)
+        )
         qualifying_years = np.clip(
             self.retirement_age - CAREER_START_AGE,
             0,
@@ -629,7 +638,7 @@ class PersonalFinanceModel:
         self.tax_paid[:, t] = self.calculate_income_tax(
             self.real_taxable_income[:, t],
             self.pension_income[:, t],
-            self.income[:, t],
+            self.calculate_wages_subject_to_payroll_tax(t),
             self.capital_gains[:, t],
             real_donations,
         )
