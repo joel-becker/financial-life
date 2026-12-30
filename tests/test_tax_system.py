@@ -214,3 +214,59 @@ def test_uk_cgt_band_uses_taxable_income():
         np.array([0.0]), np.array([60000.0]), wage_income=np.array([0.0])
     )
     assert result[0] == pytest.approx(37700.0 * 0.18 + 19300.0 * 0.24, abs=0.01)
+
+
+# State income tax, checked against the base-tax figures printed in each
+# state's published 2026 rate schedule (single filer)
+
+@pytest.mark.parametrize(
+    "region, taxable_income, published_tax",
+    [
+        ("California", 75197, 3310.88),
+        ("California", 768213, 74675.27),
+        ("New York", 80650, 4191),
+        ("New York", 1077550, 71198),
+        ("DC", 250000, 19650),
+        ("DC", 1000000, 91525),
+    ],
+)
+def test_state_brackets_match_published_schedules(region, taxable_income, published_tax):
+    tax = TaxSystem(region)
+    result = tax._calculate_bracketed_tax(np.array([float(taxable_income)]), tax.state_brackets)
+    assert result[0] == pytest.approx(published_tax, abs=1)
+
+
+@pytest.mark.parametrize(
+    "region, untaxed_income, first_rate",
+    [("California", 5900, 0.01), ("New York", 8000, 0.039), ("DC", 15000, 0.04),
+     ("Massachusetts", 4400, 0.05)],
+)
+def test_state_standard_deduction_or_exemption(region, untaxed_income, first_rate):
+    tax = TaxSystem(region)
+    no_donations = np.array([0.0])
+    income = np.array([untaxed_income + 1000.0])
+    assert tax._calculate_state_tax(income - 1000, no_donations)[0] == 0
+    assert tax._calculate_state_tax(income, no_donations)[0] == pytest.approx(1000 * first_rate)
+
+
+@pytest.mark.parametrize("region, top_rate", [("California", 0.133), ("Massachusetts", 0.09)])
+def test_million_dollar_surtaxes(region, top_rate):
+    tax = TaxSystem(region)
+    at_2m, at_3m = (
+        tax._calculate_state_tax(np.array([income]), np.array([0.0]))[0]
+        for income in (2e6, 3e6)
+    )
+    assert at_3m - at_2m == pytest.approx(1e6 * top_rate)
+
+
+@pytest.mark.parametrize("region", ["California", "Massachusetts", "New York", "DC"])
+def test_states_do_not_tax_exempt_income(region):
+    # a retiree with 60k, half of it Social Security, owes the state the same
+    # as one with 30k and no Social Security
+    def state_tax(income, exempt):
+        kwargs = {"wage_income": np.array([0.0]), "state_exempt_income": np.array([exempt])}
+        federal = TaxSystem("Texas").calculate_tax(np.array([income]), **kwargs)
+        return TaxSystem(region).calculate_tax(np.array([income]), **kwargs)[0] - federal[0]
+
+    assert state_tax(60000.0, 30000.0) == pytest.approx(state_tax(30000.0, 0.0))
+    assert state_tax(60000.0, 30000.0) < state_tax(60000.0, 0.0)

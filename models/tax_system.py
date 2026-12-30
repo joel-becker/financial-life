@@ -84,37 +84,50 @@ class TaxSystem:
         self.ss_max_monthly_benefit = {62: 2969.0, 67: 4152.0, 70: 5181.0}
         self.charitable_donation_limit = 0.60
 
+    # State blocks: 2026 tax year, single filer
+
     def _initialize_california_parameters(self):
-        # California 2025 tax year (single filer; latest published)
-        self.ca_brackets = [
-            (0.0, 0.01), (10756.0, 0.02), (25499.0, 0.04),
-            (40245.0, 0.06), (55866.0, 0.08), (70606.0, 0.093),
-            (360659.0, 0.103), (432787.0, 0.113), (721314.0, 0.123)
+        # The last step is the 1% Behavioral Health Services Tax, whose
+        # threshold is not indexed
+        self.state_brackets = [
+            (0.0, 0.01), (11456.0, 0.02), (27157.0, 0.04),
+            (42861.0, 0.06), (59498.0, 0.08), (75197.0, 0.093),
+            (384109.0, 0.103), (460927.0, 0.113), (768213.0, 0.123),
+            (1000000.0, 0.133)
         ]
-        self.ca_standard_deduction = 5540.0
+        self.state_standard_deduction = 5900.0
 
     def _initialize_massachusetts_parameters(self):
-        self.ma_rate = 0.05  # Massachusetts has a flat income tax rate
+        # Flat 5%, plus the 4% surtax on high incomes
+        self.state_brackets = [(0.0, 0.05), (1107750.0, 0.09)]
+        self.ma_personal_exemption = 4400.0
 
     def _initialize_new_york_parameters(self):
-        self.ny_brackets = [
-            (0.0, 0.04), (8500.0, 0.045), (11700.0, 0.0525),
-            (13900.0, 0.0590), (21400.0, 0.0609), (80650.0, 0.0641),
-            (215400.0, 0.0685), (1077550.0, 0.0965), (5000000.0, 0.103),
-            (25000000.0, 0.109)
+        # State tax only; New York City's own income tax is not modeled
+        self.state_brackets = [
+            (0.0, 0.039), (8500.0, 0.044), (11700.0, 0.0515),
+            (13900.0, 0.054), (80650.0, 0.059), (215400.0, 0.0685),
+            (1077550.0, 0.0965), (5000000.0, 0.103), (25000000.0, 0.109)
         ]
+        self.state_standard_deduction = 8000.0
 
     def _initialize_dc_parameters(self):
-        self.dc_brackets = [
+        self.state_brackets = [
             (0.0, 0.04), (10000.0, 0.06), (40000.0, 0.065),
-            (60000.0, 0.085), (350000.0, 0.0875), (1000000.0, 0.0895)
+            (60000.0, 0.085), (250000.0, 0.0925), (500000.0, 0.0975),
+            (1000000.0, 0.1075)
         ]
+        self.state_standard_deduction = 15000.0
 
     def _initialize_texas_parameters(self):
         # Texas has no state income tax
-        pass
+        self.state_brackets = [(0.0, 0.0)]
+        self.state_standard_deduction = 0.0
 
-    def calculate_tax(self, income, capital_gains=0, charitable_donations=0, wage_income=None):
+    def calculate_tax(self, income, capital_gains=0, charitable_donations=0,
+                      wage_income=None, state_exempt_income=0):
+        # state_exempt_income is the part of income that only the federal
+        # government taxes (Social Security: every state here exempts it).
         # wage_income is the payroll-tax base (FICA / National Insurance
         # apply to wages only, not pensions or retirement withdrawals);
         # defaults to income for backward-looking callers taxing pure wages
@@ -123,9 +136,9 @@ class TaxSystem:
         if self.region == "UK":
             return self._calculate_uk_tax(income, capital_gains, wage_income)
         elif self.region in ["California", "Massachusetts", "New York", "DC", "Texas"]:
-            return self._calculate_us_tax(income, capital_gains, charitable_donations, wage_income)
+            return self._calculate_us_tax(income, capital_gains, charitable_donations, wage_income, state_exempt_income)
 
-    def _calculate_us_tax(self, income, capital_gains, charitable_donations, wage_income):
+    def _calculate_us_tax(self, income, capital_gains, charitable_donations, wage_income, state_exempt_income):
         # Net capital losses offset at most capital_loss_limit of ordinary
         # income; gains above zero are taxed at LTCG rates
         capped_gains = np.maximum(capital_gains, -self.capital_loss_limit)
@@ -155,7 +168,7 @@ class TaxSystem:
             federal_taxable + taxable_gains, self.capital_gains_brackets
         ) - self._calculate_bracketed_tax(federal_taxable, self.capital_gains_brackets)
         state_income_tax = self._calculate_state_tax(
-            ordinary_income + positive_gains, deductible_donations
+            ordinary_income - state_exempt_income + positive_gains, deductible_donations
         )
         ss_tax = np.minimum(wage_income, self.ss_wage_base) * self.ss_rate
         medicare_tax = wage_income * self.medicare_rate
@@ -192,21 +205,13 @@ class TaxSystem:
         return total_income_tax + ni_contributions + capital_gains_tax
 
     def _calculate_state_tax(self, income_before_deductions, deductible_donations):
-        if self.region == "California":
-            # CA also allows the larger of its standard deduction and
-            # itemized donations
-            ca_deduction = np.maximum(self.ca_standard_deduction, deductible_donations)
-            ca_taxable = np.maximum(income_before_deductions - ca_deduction, 0)
-            return self._calculate_bracketed_tax(ca_taxable, self.ca_brackets)
-        taxable_income = np.maximum(income_before_deductions - deductible_donations, 0)
         if self.region == "Massachusetts":
-            return taxable_income * self.ma_rate
-        elif self.region == "New York":
-            return self._calculate_bracketed_tax(taxable_income, self.ny_brackets)
-        elif self.region == "DC":
-            return self._calculate_bracketed_tax(taxable_income, self.dc_brackets)
-        elif self.region == "Texas":
-            return np.zeros_like(taxable_income)  # No state income tax in Texas
+            # A personal exemption on top of donations, not instead of them
+            deduction = self.ma_personal_exemption + deductible_donations
+        else:
+            deduction = np.maximum(self.state_standard_deduction, deductible_donations)
+        taxable_income = np.maximum(income_before_deductions - deduction, 0)
+        return self._calculate_bracketed_tax(taxable_income, self.state_brackets)
 
     def _calculate_bracketed_tax(self, amount, brackets):
         tax = np.zeros_like(amount, dtype=np.float64)

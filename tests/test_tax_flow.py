@@ -157,3 +157,12 @@ def test_uk_withdrawals_75pct_taxable():
     model.retirement_withdrawals[:, 0] = 40000.0
     model.calculate_after_tax_income(0, np.array([11973.0]))
     assert model.real_taxable_income[0, 0] == pytest.approx(11973.0 + 0.75 * 40000.0)
+
+
+def test_state_does_not_tax_social_security():
+    # 30k of benefits and nothing else: 85% is federal income, under the
+    # standard deduction plus the 10% band, and California takes nothing
+    model = PersonalFinanceModel(make_params())
+    model.pension_income[:, 0] = 30000.0
+    model.calculate_after_tax_income(0, np.array([30000.0]))
+    assert model.tax_paid[0, 0] == pytest.approx((0.85 * 30000 - 16100) * 0.10)

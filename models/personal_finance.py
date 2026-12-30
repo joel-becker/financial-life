@@ -639,11 +639,14 @@ class PersonalFinanceModel:
         )
         # At most 85% of US Social Security benefits are taxable; the
         # provisional-income phase-in is not modeled, so this applies the
-        # upper bound. UK State Pension is fully taxable.
+        # upper bound, and only for federal tax. UK State Pension is fully
+        # taxable.
+        state_exempt_income = 0
         if self.tax_region != "UK":
             real_taxable_income = (
                 real_taxable_income - 0.15 * self.pension_income[:, t]
             )
+            state_exempt_income = 0.85 * self.pension_income[:, t]
         self.real_taxable_income[:, t] = real_taxable_income
 
         # Payroll taxes apply to labor income only, not pension income or
@@ -653,6 +656,7 @@ class PersonalFinanceModel:
             real_capital_gains,
             real_donations,
             wage_income=self.income[:, t],
+            state_exempt_income=state_exempt_income,
         )
 
         # Spendable income: withdrawn dollars are available to spend;
