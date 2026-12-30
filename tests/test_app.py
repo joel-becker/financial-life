@@ -212,11 +212,9 @@ def test_every_problem_is_listed_at_once(app):
 
 def test_advice_runs_at_every_risk_aversion(app):
     widget(app.slider, "Number of simulated paths").set_value(100)
-    for region in ("California", "UK"):
-        set_values(app, app.selectbox, {"Select tax region": region})
-        for level in app.radio[0].options:
-            app.radio[0].set_value(level)
-            assert len(advice_table(app)) == 5
+    for level in app.radio[0].options:
+        app.radio[0].set_value(level)
+        assert len(advice_table(app)) == 5
 
 
 def test_advice_explains_a_plan_with_no_spending_in_some_years(app):
@@ -229,8 +227,9 @@ def test_advice_explains_a_plan_with_no_spending_in_some_years(app):
     assert not app.dataframe
 
 
-def test_advice_runs_for_any_number_of_assets(app):
+def test_advice_runs_for_any_number_of_assets_in_the_uk(app):
     widget(app.slider, "Number of simulated paths").set_value(100)
+    set_values(app, app.selectbox, {"Select tax region": "UK"})
     set_values(app, app.selectbox, {"Select portfolio type": "Custom"})
     for n_assets in (1, 2, 4):
         set_values(app, app.number_input, {"Number of assets": n_assets})

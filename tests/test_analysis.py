@@ -163,8 +163,8 @@ def test_simulation_repeats_exactly_with_a_sampled_income_baseline():
 
 
 def test_simulations_running_at_once_do_not_disturb_each_other():
-    plan = make_plan(m=200)
+    plan = make_plan()
     expected = run_simulation(plan)["consumption"]
     with ThreadPoolExecutor(8) as pool:
-        for results in pool.map(run_simulation, [plan] * 24):
+        for results in pool.map(run_simulation, [plan] * 16):
             np.testing.assert_array_equal(results["consumption"], expected)

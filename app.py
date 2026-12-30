@@ -260,7 +260,7 @@ with st.expander("Spending Options"):
             0.0,
             MAX_CONSUMPTION_FRACTION,
             1.15,
-            help="Annualized total wealth refers to your total wealth (including all future income, excluding income this year) divided by the number of years you have left to live.",
+            help="Annualized total wealth refers to your total wealth (including this year's income and all future income, less estimated tax) divided by the number of years you have left to live.",
         )
 
     with col2:
@@ -276,7 +276,7 @@ with st.expander("Spending Options"):
             0.0,
             MAX_CONSUMPTION_FRACTION,
             1.05,
-            help="Beyond this, it is assumed that you will spend all of your retirement income.",
+            help="The same measure as before retirement, applied from the year you retire.",
         )
 
     st.markdown("##### Consumption Constraints")
@@ -492,7 +492,7 @@ with st.expander("Retirement Account Settings"):
         0.0,
         MAX_RETIREMENT_CONTRIBUTION_RATE,
         0.05,
-        help="Percentage of income contributed to retirement accounts each year.",
+        help="Fraction of income contributed to retirement accounts each year.",
     )
 
 st.markdown("#### Charitable Giving")
@@ -502,11 +502,11 @@ with st.expander("Charitable Giving Options"):
 
     with col1:
         charitable_giving_rate = st.slider(
-            "Charitable giving rate (% of income)",
+            "Charitable giving rate (fraction of income)",
             0.0,
             1.0,
             0.0,
-            help="Percentage of your income that you plan to donate to charity each year.",
+            help="Fraction of your income that you plan to donate to charity each year.",
         )
 
     with col2:
