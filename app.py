@@ -250,11 +250,11 @@ with st.expander("Spending Options"):
 
     with col2:
         maximum_consumption_fraction = st.slider(
-            "Maximum consumption as fraction of wealth",
+            "Maximum consumption as fraction of annualized wealth",
             1.0,
             3.0,
             2.0,
-            help="Maximum consumption as a fraction of your annualized wealth.",
+            help="An upper limit on spending: your total wealth divided by the years you have left, times this. Minimum consumption takes priority.",
         )
 
 # Use the selected income path or the default
@@ -467,7 +467,7 @@ with col2:
             0.0,
             0.1,
             0.02,
-            help="The risk-free rate of return.",
+            help="The interest your cash earns each year, before inflation.",
         )
         inflation_rate = st.slider(
             "Inflation rate", 0.0, 0.1, 0.02, help="Expected annual inflation rate."

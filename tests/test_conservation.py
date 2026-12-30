@@ -65,6 +65,7 @@ def unexplained_money(model):
     expected_closing_wealth = (
         (cash + market + account)
         + (market + account) * real_returns
+        + cash * ((1 + model.r) / (1 + model.inflation) - 1)
         + results["real_pre_tax_income"]
         - results["tax_paid"]
         - results["consumption"]
@@ -112,6 +113,7 @@ def unexplained_money(model):
             id="gives_everything_away",
         ),
         pytest.param({"agi_params": AGI_BOOM}, id="agi_boom_with_huge_volatility"),
+        pytest.param({"r": 0.1, "inflation_rate": 0.05}, id="high_interest_rate"),
         pytest.param(
             {"min_cash_threshold": 50000, "max_cash_threshold": 10000},
             id="cash_thresholds_crossed",
@@ -146,6 +148,7 @@ def make_single_year_model(cash, retirement_account, is_retired, current_age=70,
         minimum_consumption=40000,
         claim_age=99,
         tax_region="Texas",
+        r=0.0,
     )
     params.update(overrides)
     model = PersonalFinanceModel(params)

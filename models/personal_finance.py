@@ -127,6 +127,7 @@ class PersonalFinanceModel:
         self.total_wealth = np.zeros((self.m, self.years))
         self.tax_paid = np.zeros((self.m, self.years))
         self.capital_gains = np.zeros((self.m, self.years))
+        self.interest_income = np.zeros((self.m, self.years))
         self.retirement_contributions = np.zeros((self.m, self.years))
         self.retirement_withdrawals = np.zeros((self.m, self.years))
         self.pension_income = np.zeros((self.m, self.years))
@@ -233,7 +234,7 @@ class PersonalFinanceModel:
         total_real_income = self.calculate_total_income(t, current_age)
         self.real_pre_tax_income[:, t] = total_real_income
 
-        self.apply_market_returns(t, real_market_returns)
+        self.apply_returns(t, real_market_returns)
 
         # Handle retirement contributions or withdrawals
         if not is_retired:
@@ -280,12 +281,18 @@ class PersonalFinanceModel:
         # Update wealth
         self.update_wealth(t)
 
-    def apply_market_returns(self, t, real_market_returns):
+    def apply_returns(self, t, real_market_returns):
         # Gains are marked to market and recorded before the tax
         # calculation, so they are taxed in the year they occur
         self.capital_gains[:, t] = self.market[:, t] * real_market_returns[:, t]
         self.market[:, t] += self.capital_gains[:, t]
         self.retirement_account[:, t] *= 1 + real_market_returns[:, t]
+
+        # Cash earns the risk-free rate and loses value to inflation. Tax is
+        # due on the whole interest payment, not just the part above inflation
+        inflation = 1 + self.inflation[:, t]
+        self.interest_income[:, t] = self.cash[:, t] * self.r / inflation
+        self.cash[:, t] *= (1 + self.r) / inflation
 
     def calculate_total_wealth(self, t):
         future_wages = self.calculate_future_income(t)
@@ -549,8 +556,11 @@ class PersonalFinanceModel:
         base_consumption = consumption_from_income + consumption_from_wealth
 
         # The model runs in real terms, so the floor applies at full value
-        # every year — no further deflation
-        return np.maximum(base_consumption, self.minimum_consumption)
+        # every year — no further deflation. It wins over the maximum
+        max_consumption = self.maximum_consumption_fraction * annualized_wealth
+        return np.maximum(
+            np.minimum(base_consumption, max_consumption), self.minimum_consumption
+        )
 
     def update_wealth(self, t):
         # Calculate total savings
@@ -613,7 +623,7 @@ class PersonalFinanceModel:
         # Donations are NOT subtracted here — TaxSystem applies the
         # deduction (with the AGI cap) itself
         self.real_taxable_income[:, t] = self.calculate_taxable_income(
-            total_real_income,
+            total_real_income + self.interest_income[:, t],
             self.pension_income[:, t],
             real_withdrawals,
             real_contributions,

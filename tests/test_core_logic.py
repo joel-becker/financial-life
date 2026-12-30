@@ -15,6 +15,7 @@ def make_two_year_model(**overrides):
         income_fraction_consumed_before_retirement=0.7,
         wealth_fraction_consumed_before_retirement=0.05,
         charitable_giving_rate=0.01,
+        r=0.0,
     )
     params.update(overrides)
     return PersonalFinanceModel(params)
@@ -64,7 +65,7 @@ def test_update_wealth_exact_increase():
     initial_retirement = model.retirement_account[0, 0]
     initial_wealth = model.financial_wealth[0, 0]
 
-    model.apply_market_returns(0, real_market_returns)
+    model.apply_returns(0, real_market_returns)
     model.update_wealth(0)
 
     expected_increase = (
@@ -84,7 +85,7 @@ def test_update_wealth_cash_capped_at_max():
     model.savings = np.array([[10000.0, 10000.0]])
     initial_market = model.market[0, 0]
 
-    model.apply_market_returns(0, np.array([[0.05, 0.05]]))
+    model.apply_returns(0, np.array([[0.05, 0.05]]))
     model.update_wealth(0)
 
     assert model.cash[0, 0] == model.max_cash_threshold
@@ -99,7 +100,7 @@ def test_update_wealth_cash_held_at_min_under_dissaving():
     real_market_returns = np.array([[0.05, 0.05]])
     initial_total = model.cash[0, 0] + model.market[0, 0]
 
-    model.apply_market_returns(0, real_market_returns)
+    model.apply_returns(0, real_market_returns)
     model.update_wealth(0)
 
     final_total = model.cash[0, 0] + model.market[0, 0]
