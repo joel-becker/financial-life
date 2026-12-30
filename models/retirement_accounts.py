@@ -1,8 +1,20 @@
 import numpy as np
 
+# IRS Uniform Lifetime Table (Publication 590-B, Table III): years over which
+# to spread the balance, from age 72 to 120
+FIRST_AGE_IN_TABLE = 72
+UNIFORM_LIFETIME_TABLE = [
+    27.4, 26.5, 25.5, 24.6, 23.7, 22.9, 22.0, 21.1, 20.2, 19.4,
+    18.5, 17.7, 16.8, 16.0, 15.2, 14.4, 13.7, 12.9, 12.2, 11.5,
+    10.8, 10.1, 9.5, 8.9, 8.4, 7.8, 7.3, 6.8, 6.4, 6.0,
+    5.6, 5.2, 4.9, 4.6, 4.3, 4.1, 3.9, 3.7, 3.5, 3.4,
+    3.3, 3.1, 3.0, 2.9, 2.8, 2.7, 2.5, 2.3, 2.0,
+]
+
+
 class RetirementAccounts:
-    """Contribution limits and RMDs for one region (2023 values, treated
-    as constant in real terms — see TaxSystem)."""
+    """Contribution limits and required minimum distributions (RMDs) for
+    one region, treated as constant in real terms — see TaxSystem."""
 
     def __init__(self, region):
         self.region = region
@@ -23,7 +35,7 @@ class RetirementAccounts:
         self.penalty_free_age = 57
 
     def _initialize_us_parameters(self):
-        # US 2026 limits; RMD age 73 per SECURE 2.0
+        # US 2026 limits
         self.traditional_401k_limit = 24500
         self.roth_401k_limit = 24500
         self.traditional_ira_limit = 7500
@@ -31,7 +43,6 @@ class RetirementAccounts:
         self.catchup_contribution_age = 50
         self.catchup_401k = 8000
         self.catchup_ira = 1100
-        self.rmd_age = 73
         # First whole age past 59.5, when the 10% early-withdrawal tax ends
         self.penalty_free_age = 60
 
@@ -52,15 +63,12 @@ class RetirementAccounts:
             limit += self.catchup_401k
         return np.minimum(base_contribution, limit)
 
-    def calculate_rmd(self, account_balance, age):
-        if self.region == "UK":
-            return np.zeros_like(account_balance)  # UK pensions don't have RMDs
-        elif self.region in ["California", "Massachusetts", "New York", "DC", "Texas"]:
-            return self._calculate_us_rmd(account_balance, age)
-
-    def _calculate_us_rmd(self, account_balance, age):
-        # Simplified stand-in for the IRS Uniform Lifetime Table: spread the
-        # balance over the years to age 90, with a floor of 1 year so ages
-        # >= 89 don't divide by zero or go negative
-        divisor = np.maximum(90 - age, 1)
-        return np.where(age >= self.rmd_age, account_balance / divisor, 0)
+    def calculate_rmd(self, account_balance, age, birth_year):
+        """The least a retiree must withdraw this year, from the balance at
+        the end of last year. UK pensions have no such rule."""
+        # SECURE 2.0: from age 73, or 75 for anyone born in 1960 or later
+        first_rmd_age = 75 if birth_year >= 1960 else 73
+        if self.region == "UK" or age < first_rmd_age:
+            return np.zeros_like(account_balance)
+        row = min(int(age) - FIRST_AGE_IN_TABLE, len(UNIFORM_LIFETIME_TABLE) - 1)
+        return account_balance / UNIFORM_LIFETIME_TABLE[row]

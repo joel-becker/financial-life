@@ -1,5 +1,8 @@
 import numpy as np
 
+# The year the first simulated year stands for: the vintage of the US figures
+SIMULATION_START_YEAR = 2026
+
 
 class TaxSystem:
     """Tax math for one region.

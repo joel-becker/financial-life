@@ -122,3 +122,40 @@ def test_future_retirement_income_counts_as_wealth():
     assert model.calculate_future_retirement_income(8)[0] == 2 * 40000
     model.calculate_total_wealth(8)
     assert 60000 < model.total_wealth[0, 8] < 80000
+
+
+# Required minimum distributions
+
+def simulate_rich_retiree(**overrides):
+    # pension and income cover all spending, so nothing is withdrawn by choice
+    params = make_params(
+        years=20, years_until_death=20, years_until_retirement=0, claim_age=67,
+        current_age=70, retirement_income=60000, retirement_account_start=1000000,
+        income_fraction_consumed_after_retirement=0.5,
+        wealth_fraction_consumed_after_retirement=0.0,
+    )
+    params.update(overrides)
+    np.random.seed(0)
+    model = PersonalFinanceModel(params)
+    model.simulate()
+    return model
+
+
+def test_retirees_take_and_pay_tax_on_required_distributions():
+    # these were never applied: the account could grow untaxed until death
+    model = simulate_rich_retiree()
+    withdrawals = model.retirement_withdrawals[0]
+    # born in 1956: from age 73, year 3, based on the balance a year earlier
+    assert np.all(withdrawals[:3] == 0)
+    assert withdrawals[3] == pytest.approx(model.retirement_account[0, 2] / 26.5)
+    assert np.all(withdrawals[3:] > 0)
+    taxable = model.real_taxable_income[0]
+    assert taxable[3] - taxable[2] == pytest.approx(withdrawals[3], abs=500)
+    # the unspent part is saved, not lost
+    assert model.savings[0, 3] > model.savings[0, 2]
+
+
+def test_no_required_distribution_while_still_working():
+    model = simulate_rich_retiree(years_until_retirement=8)
+    assert np.all(model.retirement_withdrawals[0, :8] == 0)
+    assert model.retirement_withdrawals[0, 8] > 0

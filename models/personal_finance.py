@@ -9,7 +9,7 @@ from models.income_paths import (
     LinearGrowthIncomePath,
 )
 from models.retirement_accounts import RetirementAccounts
-from models.tax_system import TaxSystem
+from models.tax_system import SIMULATION_START_YEAR, TaxSystem
 from utils.helpers import sample_or_broadcast
 
 
@@ -32,6 +32,7 @@ class PersonalFinanceModel:
         self.years_until_death = input_params["years_until_death"]
         self.claim_age = input_params.get("claim_age", 67)
         self.current_age = input_params.get("current_age", 30)
+        self.birth_year = SIMULATION_START_YEAR - self.current_age
         self.retirement_age = self.current_age + input_params["years_until_retirement"]
         # A retirement age at or below the current age means already
         # retired; negative values would silently corrupt array slices
@@ -234,6 +235,10 @@ class PersonalFinanceModel:
         total_real_income = self.calculate_total_income(t, current_age)
         self.real_pre_tax_income[:, t] = total_real_income
 
+        required_withdrawal = self.retirement_accounts.calculate_rmd(
+            self.retirement_account[:, t], current_age, self.birth_year
+        )
+
         self.apply_returns(t, real_market_returns)
 
         # Handle retirement contributions or withdrawals
@@ -246,7 +251,7 @@ class PersonalFinanceModel:
                 self.consumption[:, t - 1] if t > 0 else np.zeros(self.m)
             )
             self.calculate_retirement_withdrawal(
-                t, current_age, total_real_income, prev_consumption
+                t, total_real_income, prev_consumption, required_withdrawal
             )
 
         if self.charitable_giving_rate > 0:
@@ -381,32 +386,25 @@ class PersonalFinanceModel:
         return total_income
 
     def calculate_retirement_withdrawal(
-        self, t, current_age, total_real_income, consumption
+        self, t, total_real_income, consumption, required_withdrawal
     ):
-        required_withdrawal = np.maximum(consumption - total_real_income, 0)
+        spending_gap = np.maximum(consumption - total_real_income, 0)
 
-        # Calculate proportions of pension and non-pension wealth
+        # The more of someone's wealth is future pension, the less of the gap
+        # comes from the retirement account and the more from cash and
+        # investments
         pension_wealth = self.calculate_future_pension(t)
-        non_pension_wealth = np.maximum(
-            self.total_wealth[:, t] - pension_wealth, 0
-        )  # Ensure non-negative
         total_wealth_safe = np.maximum(
             self.total_wealth[:, t], 1e-10
         )  # Avoid division by zero
-        pension_proportion = np.clip(pension_wealth / total_wealth_safe, 0, 1)
-        non_pension_proportion = np.clip(non_pension_wealth / total_wealth_safe, 0, 1)
+        non_pension_proportion = 1 - np.clip(pension_wealth / total_wealth_safe, 0, 1)
 
-        # Calculate withdrawals from each source
-        pension_withdrawal = required_withdrawal * pension_proportion
-        non_pension_withdrawal = required_withdrawal * non_pension_proportion
-
-        # Ensure we don't withdraw more than available from retirement account
-        max_retirement_withdrawal = self.retirement_account[:, t]
-        actual_retirement_withdrawal = np.minimum(
-            non_pension_withdrawal, max_retirement_withdrawal
+        # Retirees must take the legal minimum even if they don't need it;
+        # what they don't spend is saved outside the account
+        self.retirement_withdrawals[:, t] = np.minimum(
+            np.maximum(spending_gap * non_pension_proportion, required_withdrawal),
+            self.retirement_account[:, t],
         )
-
-        self.retirement_withdrawals[:, t] = actual_retirement_withdrawal
 
     def calculate_pension_income(self, t, current_age):
         if self.tax_region == "UK":
