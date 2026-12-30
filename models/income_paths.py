@@ -3,6 +3,10 @@ from abc import ABC, abstractmethod
 from utils.helpers import sample_or_broadcast
 
 class IncomePath(ABC):
+    # Whether generate() returns today's money rather than nominal amounts,
+    # which the model deflates by simulated inflation
+    is_real = False
+
     @abstractmethod
     def generate(self, years, m):
         pass
@@ -29,6 +33,8 @@ class ARIncomePath(IncomePath):
         return result
 
 class ConstantRealIncomePath(IncomePath):
+    is_real = True
+
     def __init__(self, base_income, sd):
         self.base_income = base_income
         self.sd = sd

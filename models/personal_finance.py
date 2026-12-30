@@ -173,10 +173,10 @@ class PersonalFinanceModel:
         self.inflation = self.generate_ar_inflation()
         self.income = self.generate_income()
 
-        cumulative_inflation = np.cumprod(1 + self.inflation, axis=1)
         real_market_returns = (1 + self.market_returns) / (1 + self.inflation) - 1
 
-        self.income = self.income / cumulative_inflation
+        if not self.income_path.is_real:
+            self.income = self.income / self.calculate_price_level()
         self.apply_income_floor()
 
         # Pension amounts depend only on the (already generated) income
@@ -192,6 +192,12 @@ class PersonalFinanceModel:
             self.simulate_year(t, real_market_returns)
 
         self.calculate_non_financial_wealth()
+
+    def calculate_price_level(self):
+        # Prices relative to today, so the first year's income is worth its
+        # face value and later years are deflated by the inflation in between
+        inflation_so_far = np.cumprod(1 + self.inflation[:, :-1], axis=1)
+        return np.hstack([np.ones((self.m, 1)), inflation_so_far])
 
     def initialize_simulation(self):
         self.cash[:, 0] = self.cash_start
