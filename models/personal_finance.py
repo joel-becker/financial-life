@@ -291,7 +291,10 @@ class PersonalFinanceModel:
         financial_wealth = self.cash[:, t] + self.market[:, t]
         retirement_wealth = self.retirement_account[:, t]
         future_income = self.calculate_future_income(t)
-        future_pension = self.calculate_future_pension(t, current_age)
+        # Everything received after retirement that isn't wages
+        future_pension = self.calculate_future_pension(
+            t
+        ) + self.calculate_future_retirement_income(t)
 
         # Estimate tax on retirement account
         retirement_tax = self.estimate_retirement_account_tax(
@@ -391,7 +394,7 @@ class PersonalFinanceModel:
         required_withdrawal = np.maximum(consumption - total_real_income, 0)
 
         # Calculate proportions of pension and non-pension wealth
-        pension_wealth = self.calculate_future_pension(t, current_age)
+        pension_wealth = self.calculate_future_pension(t)
         non_pension_wealth = np.maximum(
             self.total_wealth[:, t] - pension_wealth, 0
         )  # Ensure non-negative
@@ -687,17 +690,21 @@ class PersonalFinanceModel:
     def calculate_future_income(self, t):
         return np.sum(self.income[:, t:], axis=1)
 
-    def calculate_future_pension(self, t, current_age):
-        years_until_claim = max(0, self.claim_age - current_age)
-        future_pension = np.sum(self.pension_income[:, t + years_until_claim :], axis=1)
-        return future_pension
+    def calculate_future_pension(self, t):
+        # pension_income is already zero before benefits start
+        return np.sum(self.pension_income[:, t:], axis=1)
+
+    def calculate_future_retirement_income(self, t):
+        years_of_retirement_left = self.years - max(t, self.years_until_retirement)
+        return self.retirement_income * max(years_of_retirement_left, 0)
 
     def calculate_non_financial_wealth(self):
         for t in range(self.years):
-            current_age = self.current_age + t
-            self.non_financial_wealth[:, t] = self.calculate_future_income(
-                t
-            ) + self.calculate_future_pension(t, current_age)
+            self.non_financial_wealth[:, t] = (
+                self.calculate_future_income(t)
+                + self.calculate_future_pension(t)
+                + self.calculate_future_retirement_income(t)
+            )
 
     def calculate_charitable_donations(self, t, total_real_income):
         donations = total_real_income * self.charitable_giving_rate

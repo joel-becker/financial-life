@@ -77,7 +77,6 @@ def test_future_pension_counted_in_total_wealth_during_simulation():
     # pension_income must be populated for ALL years before the simulation
     # loop; previously calculate_total_wealth always saw zeros ahead of t
     # and omitted the entire pension annuity from total_wealth
-    from tests.test_tax_flow import make_params
     params = make_params(
         m=1, years=40, years_until_retirement=30, years_until_death=40,
         claim_age=67, current_age=30,
@@ -86,8 +85,8 @@ def test_future_pension_counted_in_total_wealth_during_simulation():
     model = PersonalFinanceModel(params)
     original = model.calculate_future_pension
 
-    def probe(t, current_age):
-        value = original(t, current_age)
+    def probe(t):
+        value = original(t)
         seen.append((t, float(value[0])))
         return value
 
@@ -96,3 +95,30 @@ def test_future_pension_counted_in_total_wealth_during_simulation():
     model.simulate()
     early_calls = [v for t, v in seen if t == 0]
     assert early_calls and early_calls[0] > 0
+
+
+def test_pension_paid_while_still_working_counts_as_wealth():
+    # Benefits start at 70 even for someone who works until 75; the years in
+    # between used to be left out of future pension wealth
+    params = make_params(
+        m=1, years=30, years_until_retirement=15, years_until_death=30,
+        claim_age=75, current_age=60,
+    )
+    model = PersonalFinanceModel(params)
+    model.simulate()
+    benefit = model.pension_income[0, -1]
+    assert model.pension_income[0, 9] == 0
+    assert model.pension_income[0, 10] == benefit > 0
+    assert model.calculate_future_pension(0)[0] == pytest.approx(20 * benefit)
+
+
+def test_future_retirement_income_counts_as_wealth():
+    # It was received but never planned for: a retiree living on it alone
+    # was told to consume next to nothing
+    model = make_retiree_model(cash_start=0, market_start=0, retirement_account_start=0,
+                               tax_region="Texas")
+    model.initialize_simulation()
+    assert model.calculate_future_retirement_income(0)[0] == 5 * 40000
+    assert model.calculate_future_retirement_income(8)[0] == 2 * 40000
+    model.calculate_total_wealth(8, 38)
+    assert 60000 < model.total_wealth[0, 8] < 80000
